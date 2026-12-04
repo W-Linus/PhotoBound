@@ -1,0 +1,26 @@
+# User photos and exported results
+PHG_*.jpg
+PHG_*.JPG
+style-reference.png
+exports/
+config/
+
+# Build output and local environment
+dist/
+build/
+.venv/
+__pycache__/
+*.py[cod]
+*.spec
+*.log
+
+# Test / temporary files
+_clean_test/
+_gui_test.py
+_testconfig*/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
