@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import threading
 import time
 import urllib.parse
@@ -20,24 +21,182 @@ from .config import config_dir
 TAGS = ExifTags.TAGS
 GPSTAGS = ExifTags.GPSTAGS
 
-BRAND_BY_MAKE = {
-    "nikon": ("nikon", "NIKON"),
-    "canon": ("canon", "CANON"),
-    "sony": ("sony", "SONY"),
-    "fujifilm": ("fujifilm", "FUJIFILM"),
-    "fuji": ("fujifilm", "FUJIFILM"),
-    "leica": ("leica", "LEICA"),
-    "panasonic": ("panasonic", "PANASONIC"),
-    "lumix": ("panasonic", "PANASONIC"),
-    "olympus": ("om", "OLYMPUS"),
-    "om digital": ("om", "OM SYSTEM"),
-    "om system": ("om", "OM SYSTEM"),
-    "pentax": ("pentax", "PENTAX"),
-    "ricoh": ("pentax", "PENTAX"),
-    "hasselblad": ("hasselblad", "HASSELBLAD"),
-    "dji": ("dji", "DJI"),
-    "apple": ("apple", "APPLE"),
+BRAND_NAMES = {
+    "nikon": "NIKON",
+    "canon": "CANON",
+    "sony": "SONY",
+    "fujifilm": "FUJIFILM",
+    "leica": "LEICA",
+    "panasonic": "PANASONIC",
+    "lumix": "LUMIX",
+    "olympus": "OLYMPUS",
+    "om": "OM SYSTEM",
+    "pentax": "PENTAX",
+    "ricoh": "RICOH",
+    "hasselblad": "HASSELBLAD",
+    "dji": "DJI",
+    "apple": "APPLE",
+    "samsung": "SAMSUNG",
+    "huawei": "HUAWEI",
+    "honor": "HONOR",
+    "xiaomi": "XIAOMI",
+    "oppo": "OPPO",
+    "vivo": "VIVO",
+    "oneplus": "ONEPLUS",
+    "realme": "REALME",
+    "google": "GOOGLE",
+    "motorola": "MOTOROLA",
+    "nothing": "NOTHING",
+    "nokia": "NOKIA",
 }
+
+BRAND_LABELS = {
+    "nikon": "Nikon",
+    "canon": "Canon",
+    "sony": "Sony",
+    "fujifilm": "Fujifilm",
+    "leica": "Leica",
+    "panasonic": "Panasonic",
+    "lumix": "Lumix",
+    "olympus": "Olympus",
+    "om": "OM System",
+    "pentax": "Pentax",
+    "ricoh": "Ricoh",
+    "hasselblad": "Hasselblad",
+    "dji": "DJI",
+    "apple": "Apple",
+    "samsung": "Samsung",
+    "huawei": "Huawei",
+    "honor": "Honor",
+    "xiaomi": "Xiaomi",
+    "oppo": "OPPO",
+    "vivo": "vivo",
+    "oneplus": "OnePlus",
+    "realme": "realme",
+    "google": "Google",
+    "motorola": "Motorola",
+    "nothing": "Nothing",
+    "nokia": "Nokia",
+}
+
+BRAND_OPTIONS = [
+    ("nikon", "Nikon"),
+    ("canon", "Canon"),
+    ("sony", "Sony"),
+    ("fujifilm", "Fujifilm"),
+    ("leica", "Leica"),
+    ("panasonic", "Panasonic"),
+    ("lumix", "LUMIX"),
+    ("ricoh", "Ricoh"),
+    ("pentax", "Pentax"),
+    ("olympus", "Olympus"),
+    ("om", "OM System"),
+    ("hasselblad", "Hasselblad"),
+    ("dji", "DJI"),
+    ("apple", "Apple"),
+    ("samsung", "Samsung"),
+    ("huawei", "Huawei"),
+    ("honor", "Honor"),
+    ("xiaomi", "Xiaomi"),
+    ("oppo", "OPPO"),
+    ("vivo", "vivo"),
+    ("oneplus", "OnePlus"),
+    ("realme", "realme"),
+    ("google", "Google"),
+    ("motorola", "Motorola"),
+    ("nothing", "Nothing"),
+    ("nokia", "Nokia"),
+]
+
+_PHONE_MAKE_TOKENS = (
+    ("apple", ("APPLE",)),
+    ("honor", ("HONOR",)),
+    ("huawei", ("HUAWEI",)),
+    ("samsung", ("SAMSUNG",)),
+    ("xiaomi", ("XIAOMI", "REDMI", "POCO")),
+    ("oppo", ("OPPO",)),
+    ("vivo", ("VIVO",)),
+    ("oneplus", ("ONEPLUS", "ONE PLUS")),
+    ("realme", ("REALME",)),
+    ("google", ("GOOGLE",)),
+    ("motorola", ("MOTOROLA",)),
+    ("nothing", ("NOTHING",)),
+    ("nokia", ("NOKIA",)),
+)
+
+
+def detect_brand(make: str, model: str) -> str:
+    make_u = (make or "").upper()
+    model_u = (model or "").upper()
+    text = f"{make_u} {model_u}"
+
+    # Pentax must win when Ricoh Imaging writes a Pentax model.
+    if "PENTAX" in text:
+        return "pentax"
+    if "RICOH" in text:
+        return "ricoh"
+    if re.search(r"\bGR(?:\s*(?:I{1,3}[Xx]?|IV|V|DIGITAL|\d+))?\b", model_u):
+        return "ricoh"
+
+    if "LUMIX" in text:
+        return "lumix"
+    if "PANASONIC" in text:
+        compact = re.sub(r"[^A-Z0-9]", "", model_u)
+        if re.match(
+            r"^(?:DMC|DC|GH|GX|LX|TZ|FZ|GF|GM|S[15]|G(?:10|85|95|[1-9]))",
+            compact,
+        ):
+            return "lumix"
+        return "panasonic"
+
+    if "OM DIGITAL" in make_u or "OM SYSTEM" in make_u:
+        return "om"
+    if "OLYMPUS" in text:
+        return "olympus"
+
+    for key, tokens in _PHONE_MAKE_TOKENS:
+        if any(token in make_u for token in tokens):
+            return key
+
+    for key, tokens in (
+        ("nikon", ("NIKON",)),
+        ("canon", ("CANON",)),
+        ("sony", ("SONY",)),
+        ("fujifilm", ("FUJIFILM",)),
+        ("leica", ("LEICA",)),
+        ("hasselblad", ("HASSELBLAD",)),
+        ("dji", ("DJI",)),
+    ):
+        if any(token in text for token in tokens):
+            return key
+
+    if "IPHONE" in text or "IPAD" in text:
+        return "apple"
+    if model_u.startswith("SM-"):
+        return "samsung"
+    if "HONOR" in text:
+        return "honor"
+    if "HUAWEI" in text:
+        return "huawei"
+    if any(token in model_u for token in ("REDMI", "POCO")):
+        return "xiaomi"
+    if model_u.startswith("CPH"):
+        return "oppo"
+    if "VIVO" in text:
+        return "vivo"
+    if "ONEPLUS" in text or "ONE PLUS" in text:
+        return "oneplus"
+    if model_u.startswith("RMX"):
+        return "realme"
+    if "PIXEL" in text:
+        return "google"
+    if model_u.startswith(("MOTO", "XT")):
+        return "motorola"
+    if "NOTHING" in text:
+        return "nothing"
+    if "NOKIA" in text or model_u.startswith("TA-"):
+        return "nokia"
+    return ""
 
 
 @dataclass
@@ -58,37 +217,50 @@ class PhotoMeta:
     gps_lat: Optional[float] = None
     gps_lon: Optional[float] = None
     location: str = ""
+    brand_override: str = ""
+
+    @property
+    def auto_brand_key(self) -> str:
+        return detect_brand(self.make, self.model)
 
     @property
     def brand_key(self) -> str:
-        haystack = f"{self.make} {self.model}".lower()
-        for token, (key, _) in BRAND_BY_MAKE.items():
-            if token in haystack:
-                return key
-        return ""
+        return self.brand_override or self.auto_brand_key
+
+    @property
+    def auto_brand_name(self) -> str:
+        return BRAND_NAMES.get(self.auto_brand_key, (self.make or "").strip())
 
     @property
     def brand_name(self) -> str:
-        haystack = f"{self.make} {self.model}".lower()
-        for token, (_, name) in BRAND_BY_MAKE.items():
-            if token in haystack:
-                return name
-        return (self.make or "").strip()
+        return BRAND_NAMES.get(self.brand_key, (self.make or "").strip())
 
     @property
-    def camera_display(self) -> str:
+    def auto_brand_label(self) -> str:
+        return BRAND_LABELS.get(self.auto_brand_key, (self.make or "").strip())
+
+    @property
+    def brand_label(self) -> str:
+        return BRAND_LABELS.get(self.brand_key, (self.make or "").strip())
+
+    def _readable_model(self) -> str:
         model = " ".join(self.model.split())
-        if not model:
-            return self.brand_name
         # Nikon EXIF uses "Z50_2" for the second generation; make it readable.
         if model.upper().startswith("NIKON"):
             for suffix, roman in (("_3", " III"), ("_2", " II")):
                 if model.endswith(suffix):
                     model = model[: -len(suffix)] + roman
                     break
-        key = self.brand_name.lower()
+        return model
+
+    @property
+    def camera_display(self) -> str:
+        model = self._readable_model()
+        if not model:
+            return self.auto_brand_name
+        key = self.auto_brand_name.lower()
         if key and key not in model.lower() and not model.lower().startswith(key):
-            return f"{self.brand_name} {model}".strip()
+            return f"{self.auto_brand_name} {model}".strip()
         return model
 
     @property

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Optional
 
@@ -267,28 +266,36 @@ class Renderer:
     # ------------------------------------------------------------------
     # logo
     # ------------------------------------------------------------------
-    def _logo_source(self, key: str) -> Optional[Image.Image]:
+    def _logo_source(self, key: str, style: str = "color") -> Optional[Image.Image]:
         if not key:
             return None
-        if key == "panasonic":
-            key = "lumix"
-        cached = self._logo_sources.get(key, "missing")
+        if key == "olympus":
+            key = "om"
+        cache_key = (key, style)
+        cached = self._logo_sources.get(cache_key, "missing")
         if cached != "missing":
             return cached
-        path = self.logos_dir / f"{key}.png"
+        suffix = "_wordmark" if style == "simple" else ""
+        path = self.logos_dir / f"{key}{suffix}.png"
         if not path.exists():
-            self._logo_sources[key] = "missing"
+            self._logo_sources[cache_key] = "missing"
             return None
         try:
             image = Image.open(path).convert("RGBA")
             bbox = image.getchannel("A").getbbox()
             if bbox:
                 image = image.crop(bbox)
-            self._logo_sources[key] = image
+            self._logo_sources[cache_key] = image
             return image
         except Exception:
-            self._logo_sources[key] = "missing"
+            self._logo_sources[cache_key] = "missing"
             return None
+
+    @staticmethod
+    def _tinted_logo(image: Image.Image, color: tuple) -> Image.Image:
+        solid = Image.new("RGBA", image.size, tuple(color) + (0,))
+        solid.putalpha(image.getchannel("A"))
+        return solid
 
     def _prepare_logo(
         self,
@@ -301,35 +308,21 @@ class Renderer:
     ) -> Optional[Image.Image]:
         if not cfg.show_logo:
             return None
-        source = self._logo_source(meta.brand_key)
+        style = "simple" if cfg.logo_style == "simple" else "color"
+        source = self._logo_source(meta.brand_key, style)
         if source is None:
-            name = meta.brand_name
-            if not name:
-                return None
-            size = max(8, int(max_height * 0.78))
-            font = self.fonts.get(cfg.font, 700, size)
-            cjk = self.fonts.cjk(True, size)
-            while size > 8 and self._measure(name, font, cjk) > max_width:
-                size -= 1
-                font = self.fonts.get(cfg.font, 700, size)
-                cjk = self.fonts.cjk(True, size)
-            ascent, descent = font.getmetrics()
-            width = max(1, int(math.ceil(self._measure(name, font, cjk))))
-            image = Image.new("RGBA", (width + 2, ascent + descent + 2), (0, 0, 0, 0))
-            ImageDraw.Draw(image).text(
-                (1, 1 + ascent),
-                name,
-                font=font,
-                fill=colors["primary"] + (255,),
-                anchor="ls",
-            )
-            return image
+            return None
 
+        size_scale = min(1.3, max(0.7, float(cfg.logo_scale)))
+        max_width *= size_scale
+        max_height *= size_scale
         scale = min(max_width / source.width, max_height / source.height)
         scale = max(scale, 0.01)
         width = max(1, int(round(source.width * scale)))
         height = max(1, int(round(source.height * scale)))
         logo = source.resize((width, height), Image.LANCZOS)
+        if style == "simple":
+            return self._tinted_logo(logo, colors["primary"])
         if not on_dark:
             return logo
 

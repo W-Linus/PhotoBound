@@ -2,6 +2,7 @@
 PHG_*.jpg
 PHG_*.JPG
 style-reference.png
+simple-logo-reference.png
 exports/
 config/
 
@@ -16,8 +17,21 @@ __pycache__/
 
 # Test / temporary files
 _clean_test/
+_clean_test_*/
+_clean_test_*.py
+_brand_test/
 _gui_test.py
+_logo_test.py
+_crop_*.png
+_classic_*
+_scale_*.png
+_clean_scale_*.png
+_update_dialog*.png
+_nikon_wordmark_view.png
+_brand_logos_sheet.png
+_tmp_exif_test.jpg
 _testconfig*/
+_build.log
 
 # OS / editor
 .DS_Store

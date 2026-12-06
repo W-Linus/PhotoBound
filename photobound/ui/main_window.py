@@ -8,9 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from PyQt5.QtCore import QSize, Qt, QTimer, QUrl
+from PyQt5.QtCore import QSize, QStandardPaths, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
 from PyQt5.QtWidgets import (
+    QAction,
     QApplication,
     QCheckBox,
     QColorDialog,
@@ -39,11 +40,13 @@ from PyQt5.QtWidgets import (
 
 from .. import APP_AUTHOR_EMAIL, APP_AUTHOR_NAME, __version__
 from ..config import AppConfig, default_export_dir, load_config, save_config
-from ..exif_reader import PhotoMeta, read_meta
+from ..exif_reader import BRAND_LABELS, BRAND_OPTIONS, PhotoMeta, read_meta
 from ..fonts import FAMILIES
 from ..renderer import Renderer, TEMPLATES, load_photo
 from ..resources import resource_path
+from ..update_checker import GITHUB_REPO
 from ..workers import ExportWorker, GeocodeWorker
+from .update_dialog import DownloadWorker, UpdateCheckWorker, UpdateDialog
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"}
@@ -133,10 +136,14 @@ class MainWindow(QMainWindow):
         self.entries: dict[str, PhotoEntry] = {}
         self.order: list[str] = []
         self.current: PhotoEntry | None = None
+        self._updating_brand = False
         self._preview_pixmap: QPixmap | None = None
         self._geocode_workers: set[GeocodeWorker] = set()
         self._export_worker: ExportWorker | None = None
         self._progress: QProgressDialog | None = None
+        self._update_check_worker: UpdateCheckWorker | None = None
+        self._download_worker: DownloadWorker | None = None
+        self._download_progress: QProgressDialog | None = None
 
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
@@ -152,6 +159,8 @@ class MainWindow(QMainWindow):
         self._apply_config()
         self._connect_signals()
         self.statusBar().showMessage("就绪 · 添加照片开始制作")
+        if self.cfg.auto_check_updates:
+            QTimer.singleShot(1200, lambda: self._check_updates(manual=False))
 
     # ------------------------------------------------------------------
     # UI construction
@@ -179,6 +188,12 @@ class MainWindow(QMainWindow):
         self.author_status = QLabel(f"{APP_AUTHOR_NAME} · {APP_AUTHOR_EMAIL}")
         self.author_status.setStyleSheet("color: #808080; font-size: 9pt; padding-right: 6px;")
         self.statusBar().addPermanentWidget(self.author_status)
+
+        help_menu = self.menuBar().addMenu("帮助")
+        self.check_update_action = QAction("检查更新", self)
+        self.about_action = QAction("关于 PhotoBound", self)
+        help_menu.addAction(self.check_update_action)
+        help_menu.addAction(self.about_action)
 
     def _build_left_panel(self) -> QWidget:
         panel = QWidget()
@@ -319,8 +334,43 @@ class MainWindow(QMainWindow):
             bg_row.addWidget(swatch)
         form.addLayout(bg_row)
 
-        self.logo_check = QCheckBox("显示厂商 Logo（按 EXIF 自动匹配）")
+        self.logo_check = QCheckBox("显示品牌 Logo")
         form.addWidget(self.logo_check)
+
+        logo_style_row = QHBoxLayout()
+        logo_style_row.addWidget(QLabel("Logo 风格"))
+        self.logo_style_combo = QComboBox()
+        self.logo_style_combo.addItem("彩色徽标", "color")
+        self.logo_style_combo.addItem("简约字标", "simple")
+        logo_style_row.addWidget(self.logo_style_combo, 1)
+        form.addLayout(logo_style_row)
+
+        logo_size_row = QHBoxLayout()
+        logo_size_row.addWidget(QLabel("Logo 尺寸"))
+        self.logo_scale_slider = QSlider(Qt.Horizontal)
+        self.logo_scale_slider.setRange(70, 130)
+        self.logo_scale_value = QLabel("85%")
+        self.logo_scale_value.setStyleSheet("color: #666; min-width: 42px;")
+        self.logo_scale_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        logo_size_row.addWidget(self.logo_scale_slider, 1)
+        logo_size_row.addWidget(self.logo_scale_value)
+        form.addLayout(logo_size_row)
+
+        self.auto_update_check = QCheckBox("启动时自动检查更新")
+        form.addWidget(self.auto_update_check)
+
+        brand_row = QHBoxLayout()
+        brand_row.addWidget(QLabel("品牌"))
+        self.brand_combo = QComboBox()
+        self.brand_combo.addItem("自动识别", "")
+        for key, label in BRAND_OPTIONS:
+            self.brand_combo.addItem(label, key)
+        brand_row.addWidget(self.brand_combo, 1)
+        form.addLayout(brand_row)
+        self.brand_hint = QLabel("")
+        self.brand_hint.setWordWrap(True)
+        self.brand_hint.setStyleSheet("color: #8a8a8a; font-size: 9pt;")
+        form.addWidget(self.brand_hint)
         layout.addWidget(appearance)
 
         # blurred background controls
@@ -482,6 +532,11 @@ class MainWindow(QMainWindow):
         self.darken_slider.setValue(int(cfg.blur_darken))
         self.darken_value.setText(f"{self.darken_slider.value()}%")
         self.logo_check.setChecked(cfg.show_logo)
+        index = self.logo_style_combo.findData(cfg.logo_style)
+        self.logo_style_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.logo_scale_slider.setValue(int(round(cfg.logo_scale * 100)))
+        self.logo_scale_value.setText(f"{self.logo_scale_slider.value()}%")
+        self.auto_update_check.setChecked(cfg.auto_check_updates)
         for key, box in self.field_checks.items():
             box.setChecked(bool(cfg.fields.get(key, False)))
         index = self.location_combo.findData(cfg.location_mode)
@@ -496,6 +551,7 @@ class MainWindow(QMainWindow):
         self._update_template_desc()
         self._update_location_enabled()
         self._update_blur_controls()
+        self._update_brand_controls()
 
     def _connect_signals(self) -> None:
         self.add_btn.clicked.connect(self._choose_photos)
@@ -511,6 +567,12 @@ class MainWindow(QMainWindow):
         self.darken_slider.valueChanged.connect(self._on_darken_amount_changed)
         self.bg_button.clicked.connect(self._choose_background)
         self.logo_check.toggled.connect(self._on_logo_toggled)
+        self.logo_style_combo.currentIndexChanged.connect(self._on_logo_style_changed)
+        self.logo_scale_slider.valueChanged.connect(self._on_logo_scale_changed)
+        self.auto_update_check.toggled.connect(self._on_auto_update_toggled)
+        self.brand_combo.currentIndexChanged.connect(self._on_brand_changed)
+        self.check_update_action.triggered.connect(lambda: self._check_updates(manual=True))
+        self.about_action.triggered.connect(self._show_about)
 
         for key, box in self.field_checks.items():
             box.toggled.connect(lambda checked, k=key: self._on_field_toggled(k, checked))
@@ -636,15 +698,18 @@ class MainWindow(QMainWindow):
         if not meta.make and not meta.model:
             bits.append("未检测到 EXIF")
         self.meta_label.setText("  ·  ".join(bits))
+        self._update_brand_controls()
         self._refresh_preview()
 
     def _clear_preview(self) -> None:
+        self.current = None
         self._preview_pixmap = None
         self.preview_label.clear()
         self.preview_label.setText("添加照片后在此预览\n支持单张或批量")
         self.file_label.setText("未选择照片")
         self.meta_label.setText("")
         self.preview_info.setText("实时预览")
+        self._update_brand_controls()
 
     # ------------------------------------------------------------------
     # preview
@@ -821,6 +886,57 @@ class MainWindow(QMainWindow):
         self._schedule_preview()
         self._schedule_save()
 
+    def _on_logo_style_changed(self) -> None:
+        self.cfg.logo_style = self.logo_style_combo.currentData() or "color"
+        self._schedule_preview()
+        self._schedule_save()
+
+    def _on_logo_scale_changed(self, value: int) -> None:
+        self.cfg.logo_scale = value / 100.0
+        self.logo_scale_value.setText(f"{value}%")
+        self._schedule_preview()
+        self._schedule_save()
+
+    def _on_auto_update_toggled(self, checked: bool) -> None:
+        self.cfg.auto_check_updates = checked
+        self._schedule_save()
+
+    def _on_brand_changed(self) -> None:
+        if self._updating_brand or self.current is None:
+            return
+        self.current.meta.brand_override = self.brand_combo.currentData() or ""
+        self._update_brand_hint()
+        self._schedule_preview()
+
+    def _update_brand_controls(self) -> None:
+        entry = self.current
+        self._updating_brand = True
+        self.brand_combo.blockSignals(True)
+        if entry is None:
+            self.brand_combo.setCurrentIndex(0)
+            self.brand_combo.setEnabled(False)
+        else:
+            self.brand_combo.setEnabled(True)
+            override = entry.meta.brand_override
+            index = self.brand_combo.findData(override) if override else 0
+            self.brand_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.brand_combo.blockSignals(False)
+        self._updating_brand = False
+        self._update_brand_hint()
+
+    def _update_brand_hint(self) -> None:
+        entry = self.current
+        if entry is None:
+            self.brand_hint.setText("选择照片后可手动指定品牌。")
+            return
+        auto = entry.meta.auto_brand_label or "未识别"
+        override = entry.meta.brand_override
+        if override:
+            label = BRAND_LABELS.get(override, override.upper())
+            self.brand_hint.setText(f"手动指定：{label}（自动识别：{auto}）")
+        else:
+            self.brand_hint.setText(f"自动识别：{auto}")
+
     def _on_field_toggled(self, key: str, checked: bool) -> None:
         self.cfg.fields[key] = checked
         self._update_location_enabled()
@@ -896,6 +1012,159 @@ class MainWindow(QMainWindow):
 
     def _schedule_save(self) -> None:
         self._save_timer.start()
+
+    # ------------------------------------------------------------------
+    # update check
+    # ------------------------------------------------------------------
+    def _check_updates(self, manual: bool = True) -> None:
+        if not manual and not self.cfg.auto_check_updates:
+            return
+        if self._update_check_worker is not None and self._update_check_worker.isRunning():
+            self.statusBar().showMessage("正在检查更新…", 4000)
+            return
+        self._update_check_worker = UpdateCheckWorker(__version__, GITHUB_REPO, self)
+        worker = self._update_check_worker
+        worker.result.connect(lambda result: self._on_update_result(result, manual))
+        worker.finished.connect(lambda: self._on_update_check_finished(worker))
+        worker.start()
+        self.statusBar().showMessage("正在检查更新…", 0)
+
+    def _on_update_check_finished(self, worker: UpdateCheckWorker) -> None:
+        if self._update_check_worker is worker:
+            self._update_check_worker = None
+        worker.deleteLater()
+
+    def _on_update_result(self, result, manual: bool) -> None:
+        if result.status == "update" and result.release is not None:
+            self.statusBar().showMessage(f"发现新版本 {result.release.version}", 6000)
+            self._show_update_dialog(result)
+            return
+        if result.status == "latest":
+            message = f"当前已是最新版本 {result.current_version}"
+            self.statusBar().showMessage(message, 5000)
+            if manual:
+                QMessageBox.information(self, "检查更新", message + "。")
+            return
+        message = "检查更新失败，请检查网络后重试"
+        self.statusBar().showMessage(message, 6000)
+        if manual:
+            detail = result.error or "无法连接 GitHub Releases"
+            QMessageBox.warning(
+                self,
+                "检查更新",
+                f"{message}。\n\n{detail}",
+            )
+
+    def _show_update_dialog(self, result) -> None:
+        dialog = UpdateDialog(result, self)
+        dialog.open_page_requested.connect(self._open_url)
+        dialog.download_requested.connect(
+            lambda release: self._download_from_dialog(dialog, release)
+        )
+        dialog.exec_()
+
+    def _download_from_dialog(self, dialog: UpdateDialog, release) -> None:
+        dialog.accept()
+        self._download_release(release)
+
+    @staticmethod
+    def _open_url(url: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
+
+    @staticmethod
+    def _unique_download_path(path: Path) -> Path:
+        if not path.exists():
+            return path
+        stem, suffix = path.stem, path.suffix
+        for index in range(2, 1000):
+            candidate = path.with_name(f"{stem} ({index}){suffix}")
+            if not candidate.exists():
+                return candidate
+        return path
+
+    def _download_release(self, release) -> None:
+        if self._download_worker is not None and self._download_worker.isRunning():
+            self.statusBar().showMessage("已有下载任务正在进行", 4000)
+            return
+        asset = release.exe_asset
+        if asset is None:
+            QMessageBox.information(
+                self,
+                "下载更新",
+                "该 Release 没有提供 exe 附件，请使用「打开下载页」。",
+            )
+            return
+        download_dir = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
+        target_dir = Path(download_dir) if download_dir else Path.home() / "Downloads"
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            target_dir = Path.home()
+        target = self._unique_download_path(
+            target_dir / f"PhotoBound-{release.version}.exe"
+        )
+        progress = QProgressDialog(
+            f"正在下载 PhotoBound {release.version}…", "取消", 0, 100, self
+        )
+        progress.setWindowTitle("下载更新")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        worker = DownloadWorker(asset.url, target, self)
+        self._download_worker = worker
+        self._download_progress = progress
+        progress.canceled.connect(worker.cancel)
+        worker.progress.connect(self._on_download_progress)
+        worker.finished_ok.connect(self._on_download_done)
+        worker.failed.connect(self._on_download_failed)
+        worker.finished.connect(self._on_download_finished)
+        progress.show()
+        worker.start()
+
+    def _on_download_progress(self, downloaded: int, total: int) -> None:
+        if self._download_progress is None:
+            return
+        if total > 0:
+            self._download_progress.setRange(0, 100)
+            self._download_progress.setValue(min(100, int(downloaded * 100 / total)))
+        else:
+            self._download_progress.setRange(0, 0)
+
+    def _on_download_done(self, path: str) -> None:
+        if self._download_progress is not None:
+            self._download_progress.close()
+        self.statusBar().showMessage("更新下载完成", 6000)
+        QMessageBox.information(
+            self,
+            "下载完成",
+            f"新版本已下载到：\n{path}\n\n关闭当前 PhotoBound 后运行新文件即可。",
+        )
+
+    def _on_download_failed(self, error: str) -> None:
+        if self._download_progress is not None:
+            self._download_progress.close()
+        if "取消" in error:
+            self.statusBar().showMessage("已取消下载", 4000)
+            return
+        self.statusBar().showMessage("更新下载失败", 6000)
+        QMessageBox.warning(self, "下载失败", f"未能下载更新：\n{error}")
+
+    def _on_download_finished(self) -> None:
+        worker = self._download_worker
+        self._download_worker = None
+        self._download_progress = None
+        if worker is not None:
+            worker.deleteLater()
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "关于 PhotoBound",
+            f"<b>PhotoBound {__version__}</b><br><br>"
+            "为照片添加相机、镜头、参数和位置信息，并保留原始 EXIF。<br><br>"
+            f"{APP_AUTHOR_NAME} · {APP_AUTHOR_EMAIL}<br>"
+            f"GitHub: https://github.com/{GITHUB_REPO}",
+        )
 
     # ------------------------------------------------------------------
     # export
@@ -1023,6 +1292,21 @@ class MainWindow(QMainWindow):
                 return
             self._export_worker.cancel()
             self._export_worker.wait(3000)
+        if self._download_worker is not None and self._download_worker.isRunning():
+            reply = QMessageBox.question(
+                self,
+                "正在下载更新",
+                "更新文件尚未下载完成，确定要退出吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                event.ignore()
+                return
+            self._download_worker.cancel()
+            self._download_worker.wait(5000)
+        if self._update_check_worker is not None:
+            self._update_check_worker.wait(6500)
         for worker in list(self._geocode_workers):
             worker.wait(1000)
         save_config(self.cfg)

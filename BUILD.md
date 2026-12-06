@@ -1,6 +1,6 @@
 # PhotoBound 打包说明
 
-当前版本：`1.0.0`
+当前版本：`1.0.1`
 
 ## 1. 准备项目内环境
 
@@ -74,13 +74,20 @@ Start-Process .\dist\PhotoBound.exe
 Get-Process PhotoBound
 ```
 
-正常运行时进程应保持存活，窗口标题显示 `PhotoBound 1.0.0`。
+正常运行时进程应保持存活，窗口标题显示 `PhotoBound 1.0.1`。
 
 ## 7. 分发前检查
 
 已在临时目录中仅保留 exe，清除 `PYTHONHOME`、`PYTHONPATH`、Conda 与 Qt 插件相关环境变量，并把 `PATH` 限制为 Windows 系统目录后启动验证：
 
-- 界面正常打开，标题为 `PhotoBound 1.0.0`。
+- 界面正常打开，标题为 `PhotoBound 1.0.1`。
 - 成功添加照片并导出 JPG，导出尺寸和 EXIF 均正确。
 - 运行时加载模块中没有 Anaconda / conda 路径。
 - 包内包含 `python312.dll`、`Qt5Core/Gui/Widgets`、`platforms/qwindows.dll`、`styles/qwindowsvistastyle.dll`、`imageformats/qjpeg.dll` 等运行时与插件。
+
+更新检查使用标准库 `urllib` 请求 GitHub Releases API，不需要额外依赖；打包后可直接使用。无头测试：
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+.\.venv\Scripts\python -m unittest discover -s tests -v
+```

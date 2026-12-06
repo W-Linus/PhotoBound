@@ -62,6 +62,9 @@ class AppConfig:
     background: str = "#FFFFFF"
     quality: int = 95
     show_logo: bool = True
+    logo_style: str = "color"  # color | simple
+    logo_scale: float = 0.85
+    auto_check_updates: bool = True
     location_mode: str = "coords"  # off | coords | address
     blur_amount: int = 35
     blur_darken: int = 30
@@ -80,6 +83,7 @@ class AppConfig:
             "template",
             "font",
             "background",
+            "logo_style",
             "location_mode",
             "artist",
             "copyright",
@@ -89,8 +93,14 @@ class AppConfig:
             value = data.get(name)
             if isinstance(value, str):
                 setattr(cfg, name, value)
+        if cfg.logo_style not in ("color", "simple"):
+            cfg.logo_style = "color"
         try:
             cfg.margin_scale = min(2.0, max(0.5, float(data.get("margin_scale", 1.0))))
+        except (TypeError, ValueError):
+            pass
+        try:
+            cfg.logo_scale = min(1.3, max(0.7, float(data.get("logo_scale", 0.85))))
         except (TypeError, ValueError):
             pass
         try:
@@ -103,6 +113,7 @@ class AppConfig:
             except (TypeError, ValueError):
                 pass
         cfg.show_logo = bool(data.get("show_logo", True))
+        cfg.auto_check_updates = bool(data.get("auto_check_updates", True))
         fields = data.get("fields")
         if isinstance(fields, dict):
             for key in DEFAULT_FIELDS:
@@ -118,6 +129,9 @@ class AppConfig:
             "background": self.background,
             "quality": self.quality,
             "show_logo": self.show_logo,
+            "logo_style": self.logo_style,
+            "logo_scale": self.logo_scale,
+            "auto_check_updates": self.auto_check_updates,
             "location_mode": self.location_mode,
             "blur_amount": self.blur_amount,
             "blur_darken": self.blur_darken,
