@@ -40,7 +40,7 @@ PhotoBound 是一个 Windows 桌面与 Android 照片信息边框工具：读取
 | 物理 + 等效 135 | `50mm (75mm eq.)` | 同时显示实际焦距与 35mm 等效值 |
 | 仅等效 135 | `75mm eq.` | 只显示 35mm 等效值 |
 
-等效焦距优先读取 EXIF `FocalLengthIn35mmFilm`；没有该标签时，使用 `FocalPlaneXResolution`、`FocalPlaneYResolution`、`FocalPlaneResolutionUnit` 与照片像素尺寸推算传感器对角线及裁切系数。两种数据都取不到时保持物理焦距，不生成估算值。双焦距模式会按文字宽度调整经典底栏与暗色版右侧信息栏，避免参数被截断，6 种版式均生效。
+等效焦距优先读取 EXIF `FocalLengthIn35mmFilm`；没有该标签时，使用 `FocalPlaneXResolution`、`FocalPlaneYResolution`、`FocalPlaneResolutionUnit` 与照片像素尺寸推算传感器对角线及裁切系数。两种数据都取不到时保持物理焦距，不生成估算值。信息栏会按实际文字宽度自适应缩放字号，长机型名、长焦距或双焦距模式下都不会出现省略号或文字被裁切，6 种版式与导出成品保持一致。
 
 ## 字体与 Logo
 
@@ -118,7 +118,7 @@ dist\PhotoBound.exe
 
 ## 安卓版
 
-Android 版源码位于 [android/](android/)，与 Windows 版共用 6 种版式、品牌识别规则和官方 Logo 资源，当前版本 `1.0.2`。
+Android 版源码位于 [android/](android/)，与 Windows 版共用 6 种版式、品牌识别规则和官方 Logo 资源，当前版本 `1.0.2`（versionCode 5）。
 
 - 系统要求：Android 8.0（API 26）及以上；compileSdk / targetSdk 35。
 - 构建环境：JDK 17、Android SDK，项目自带 Gradle Wrapper 8.9。
@@ -132,7 +132,13 @@ cd android
 - Gradle 默认产物：`android\app\build\outputs\apk\debug\app-debug.apk`。
 - Release 附件：`PhotoBound-1.0.2-debug.apk`，可从 GitHub Releases 下载。
 
-1.0.2 安卓端同步支持焦距显示三选项，并完成相册导入与预览性能调整：Android 13 及以上使用系统 Photo Picker 多选导入，旧系统回退到相册选择器，同时保留 SAF 文件选择；预览按长边 1100 像素采样解码，配合 LRU 位图缓存、输入防抖和任务标记，减少大图预览卡顿与过期结果覆盖。
+1.0.2 安卓端同步支持焦距显示三选项，并完成导入、预览与导出体验调整：
+
+- 相册 / 文件双导入：Android 13 及以上使用系统 Photo Picker 多选，旧系统回退相册选择器；同时保留「浏览文件」SAF 文件入口。
+- 预览固定：预览卡片位于参数滚动区域之外，滚动调整参数时保持可见。
+- 预览性能：按长边 1100 像素采样解码，配合 LRU 位图缓存、输入防抖和任务标记，减少大图卡顿与过期结果覆盖。
+- 逆地理编码：Photon 优先、Nominatim 备用；填写高德 Web 服务 Key 后优先走高德，失败自动回退。
+- 导出入口：导出当前与批量导出全部位于预览下方，无需滚动到页面底部。
 
 ## 配置与导出路径
 

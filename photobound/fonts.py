@@ -31,7 +31,7 @@ class FontBook:
     # -- bundled Latin fonts -------------------------------------------------
     def get(self, family: str, weight: int, size: int) -> ImageFont.FreeTypeFont:
         family = family if family in FAMILY_IDS else FAMILY_IDS[0]
-        size = max(6, int(round(size)))
+        size = max(3, int(round(size)))
         weight = 700 if weight >= 600 else 400
         key = (family, weight, size)
         cached = self._cache.get(key)
@@ -65,7 +65,7 @@ class FontBook:
 
     # -- CJK fallback --------------------------------------------------------
     def cjk(self, bold: bool, size: int) -> ImageFont.FreeTypeFont:
-        size = max(6, int(round(size)))
+        size = max(3, int(round(size)))
         key = (bold, size)
         cached = self._cjk_cache.get(key)
         if cached is not None:

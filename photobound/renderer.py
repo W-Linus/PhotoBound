@@ -130,6 +130,9 @@ class Renderer:
             "font": font,
             "cjk": self.fonts.cjk(bold, px),
             "fill": fill,
+            "family": cfg.font,
+            "size": px,
+            "bold": bold,
         }
 
     @staticmethod
@@ -182,23 +185,34 @@ class Renderer:
         height += round(gap) * (len(lines) - 1)
         return height
 
-    def _fit(self, text: str, font, cjk, max_width: Optional[float]) -> str:
+    def _fit_line(self, line: dict, max_width: Optional[float]) -> dict:
+        """Return a copy of the line scaled down just enough to fit max_width."""
+        text = line["text"]
         if not text or not max_width or max_width <= 0:
-            return text
-        if self._measure(text, font, cjk) <= max_width:
-            return text
-        ellipsis = "…"
-        if self._measure(ellipsis, font, cjk) > max_width:
-            return ""
-        low, high = 0, len(text)
-        while low < high:
-            mid = (low + high + 1) // 2
-            candidate = text[:mid].rstrip() + ellipsis
-            if self._measure(candidate, font, cjk) <= max_width:
-                low = mid
+            return line
+        if self._measure(text, line["font"], line["cjk"]) <= max_width:
+            return line
+        base = max(6, int(line.get("size", 12)))
+        family = line.get("family", "Barlow")
+        bold = bool(line.get("bold", False))
+        weight = 700 if bold else 400
+        best_size = None
+        low, high = 3, base - 1
+        while low <= high:
+            size = (low + high) // 2
+            font = self.fonts.get(family, weight, size)
+            cjk = self.fonts.cjk(bold, size)
+            if self._measure(text, font, cjk) <= max_width:
+                best_size = size
+                low = size + 1
             else:
-                high = mid - 1
-        return text[:low].rstrip() + ellipsis
+                high = size - 1
+        size = best_size if best_size is not None else 3
+        fitted = dict(line)
+        fitted["font"] = self.fonts.get(family, weight, size)
+        fitted["cjk"] = self.fonts.cjk(bold, size)
+        fitted["size"] = size
+        return fitted
 
     def _draw_lines(
         self,
@@ -214,10 +228,11 @@ class Renderer:
         lines = [line for line in lines if line["text"]]
         if not lines:
             return 0
+        lines = [self._fit_line(line, max_width) for line in lines]
         y = top
         for index, line in enumerate(lines):
             ascent, descent = self._line_metrics(line)
-            text = self._fit(line["text"], line["font"], line["cjk"], max_width)
+            text = line["text"]
             width = self._measure(text, line["font"], line["cjk"])
             if align == "right":
                 cursor = (right_edge if right_edge is not None else x or 0) - width
@@ -521,6 +536,17 @@ class Renderer:
             max_width=max(W * 0.2, left_w),
         )
         right_block_h = self._block_height(top_right, gap)
+        left_needed = max(
+            (self._measure(line["text"], line["font"], line["cjk"]) for line in top_left),
+            default=0.0,
+        )
+        right_max = round(W * 0.30)
+        if top_right:
+            available = right_edge - text_x - left_needed - round(W * 0.02)
+            right_max = max(
+                round(W * 0.18),
+                min(round(W * 0.45), round(available)),
+            )
         self._draw_lines(
             draw,
             top_right,
@@ -528,7 +554,7 @@ class Renderer:
             gap,
             align="right",
             right_edge=right_edge,
-            max_width=W * 0.30,
+            max_width=right_max,
         )
 
         if logo:
@@ -735,7 +761,7 @@ class Renderer:
                 gap,
                 align="right",
                 right_edge=side + W,
-                max_width=W * 0.34,
+                max_width=W * 0.38,
             )
         if logo:
             self._paste_logo(canvas, logo, side, (top - logo_h) // 2)

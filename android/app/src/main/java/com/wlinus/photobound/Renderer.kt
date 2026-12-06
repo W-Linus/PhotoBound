@@ -46,6 +46,11 @@ class Renderer(private val assets: AssetManager) {
     private val logoCache = HashMap<String, Bitmap?>()
     private val filterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
+    /** Test hooks: recorded only when [recordLayoutForTest] is enabled. */
+    internal var recordLayoutForTest = false
+    internal val drawnTextsForTest = mutableListOf<String>()
+    internal var minTextScaleForTest = 1f
+
     // ------------------------------------------------------------------
     // public API
     // ------------------------------------------------------------------
@@ -55,6 +60,10 @@ class Renderer(private val assets: AssetManager) {
         cfg: AppConfig,
         maxWidth: Int? = null
     ): Bitmap {
+        if (recordLayoutForTest) {
+            drawnTextsForTest.clear()
+            minTextScaleForTest = 1f
+        }
         var source = photo
         var temporary: Bitmap? = null
         if (maxWidth != null && photo.width > maxWidth) {
@@ -212,19 +221,21 @@ class Renderer(private val assets: AssetManager) {
         return height
     }
 
-    private fun fit(text: String, font: Paint, cjk: Paint, maxWidth: Float?): String {
-        if (text.isEmpty() || maxWidth == null || maxWidth <= 0) return text
-        if (measure(text, font, cjk) <= maxWidth) return text
-        val ellipsis = "…"
-        if (measure(ellipsis, font, cjk) > maxWidth) return ""
-        var low = 0
-        var high = text.length
-        while (low < high) {
-            val mid = (low + high + 1) / 2
-            val candidate = text.substring(0, mid).trimEnd() + ellipsis
-            if (measure(candidate, font, cjk) <= maxWidth) low = mid else high = mid - 1
+    /**
+     * Shrinks every line in a block by the same factor until the widest line
+     * fits [maxWidth]. Truncating with an ellipsis is never allowed because the
+     * exported border must show the complete camera and focal information.
+     */
+    private fun fitScale(lines: List<TextLine>, maxWidth: Float?): Float {
+        if (maxWidth == null || maxWidth <= 0f) return 1f
+        var scale = 1f
+        for (line in lines) {
+            val width = measure(line.text, line.font, line.cjk)
+            if (width > maxWidth) {
+                scale = min(scale, maxWidth / width * 0.999f)
+            }
         }
-        return text.substring(0, low).trimEnd() + ellipsis
+        return scale.coerceAtLeast(0.05f)
     }
 
     private fun drawLines(
@@ -239,10 +250,19 @@ class Renderer(private val assets: AssetManager) {
     ): Int {
         val visible = lines.filter { it.text.isNotEmpty() }
         if (visible.isEmpty()) return 0
+        val scale = fitScale(visible, maxWidth)
+        if (recordLayoutForTest) {
+            minTextScaleForTest = min(minTextScaleForTest, scale)
+        }
         var y = top.toFloat()
         for ((index, line) in visible.withIndex()) {
+            if (scale < 1f) {
+                line.font.textSize *= scale
+                line.cjk.textSize *= scale
+            }
             val (ascent, descent) = lineMetrics(line)
-            val text = fit(line.text, line.font, line.cjk, maxWidth)
+            val text = line.text
+            if (recordLayoutForTest) drawnTextsForTest.add(text)
             val width = measure(text, line.font, line.cjk)
             var cursor = when (align) {
                 "right" -> (rightEdge ?: x ?: 0) - width
