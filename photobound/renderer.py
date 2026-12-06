@@ -257,7 +257,9 @@ class Renderer:
         return {
             "lens": meta.lens_display if fields.get("lens") else "",
             "camera": meta.camera_display if fields.get("camera") else "",
-            "exposure": format_exposure(meta) if fields.get("exposure") else "",
+            "exposure": format_exposure(meta, cfg.focal_display)
+            if fields.get("exposure")
+            else "",
             "datetime": meta.datetime if fields.get("datetime") else "",
             "location": location,
             "copyright": copyright_text(meta, cfg) if fields.get("copyright") else "",
@@ -401,6 +403,14 @@ class Renderer:
 
         right_edge = margin + W - round(W * 0.008)
         right_width = round(W * 0.255)
+        if right:
+            needed = max(
+                self._measure(line["text"], line["font"], line["cjk"]) for line in right
+            )
+            right_width = max(
+                right_width,
+                min(round(W * 0.42), round(needed + W * 0.012)),
+            )
         right_x = right_edge - right_width
         divider_x = right_x - round(W * 0.014)
 

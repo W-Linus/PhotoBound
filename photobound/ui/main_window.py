@@ -429,6 +429,15 @@ class MainWindow(QMainWindow):
             grid.addWidget(box, index // 2, index % 2)
         fields_layout.addLayout(grid)
 
+        focal_row = QHBoxLayout()
+        focal_row.addWidget(QLabel("焦距显示"))
+        self.focal_combo = QComboBox()
+        self.focal_combo.addItem("物理焦距", "physical")
+        self.focal_combo.addItem("物理 + 等效 135", "both")
+        self.focal_combo.addItem("仅等效 135", "equivalent")
+        focal_row.addWidget(self.focal_combo, 1)
+        fields_layout.addLayout(focal_row)
+
         loc_row = QHBoxLayout()
         loc_row.addWidget(QLabel("位置显示"))
         self.location_combo = QComboBox()
@@ -539,6 +548,8 @@ class MainWindow(QMainWindow):
         self.auto_update_check.setChecked(cfg.auto_check_updates)
         for key, box in self.field_checks.items():
             box.setChecked(bool(cfg.fields.get(key, False)))
+        index = self.focal_combo.findData(cfg.focal_display)
+        self.focal_combo.setCurrentIndex(index if index >= 0 else 0)
         index = self.location_combo.findData(cfg.location_mode)
         self.location_combo.setCurrentIndex(index if index >= 0 else 0)
         self.amap_key_edit.setText(cfg.amap_key)
@@ -576,6 +587,7 @@ class MainWindow(QMainWindow):
 
         for key, box in self.field_checks.items():
             box.toggled.connect(lambda checked, k=key: self._on_field_toggled(k, checked))
+        self.focal_combo.currentIndexChanged.connect(self._on_focal_display_changed)
         self.location_combo.currentIndexChanged.connect(self._on_location_mode_changed)
         self.amap_key_edit.textChanged.connect(self._on_amap_key_changed)
         self.amap_key_edit.editingFinished.connect(self._on_amap_key_committed)
@@ -942,6 +954,11 @@ class MainWindow(QMainWindow):
         self._update_location_enabled()
         if key == "location" and checked and self.current:
             self._maybe_geocode(self.current)
+        self._schedule_preview()
+        self._schedule_save()
+
+    def _on_focal_display_changed(self) -> None:
+        self.cfg.focal_display = self.focal_combo.currentData() or "physical"
         self._schedule_preview()
         self._schedule_save()
 

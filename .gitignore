@@ -5,6 +5,7 @@ style-reference.png
 simple-logo-reference.png
 exports/
 config/
+/展示/
 
 # Build output and local environment
 dist/
@@ -38,3 +39,16 @@ _build.log
 Thumbs.db
 .idea/
 .vscode/
+
+# Android build output, local SDK and Gradle state
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/dist/
+/android/captures/
+/android/.cxx/
+/.android-sdk/
+/.tooling/
+*.iml

@@ -211,6 +211,10 @@ class PhotoMeta:
     exposure_time: Optional[float] = None
     iso: Optional[int] = None
     focal_length: Optional[float] = None
+    focal_35mm: Optional[int] = None
+    focal_plane_x: Optional[float] = None
+    focal_plane_y: Optional[float] = None
+    focal_plane_unit: Optional[int] = None
     datetime: str = ""
     artist: str = ""
     copyright: str = ""
@@ -266,6 +270,34 @@ class PhotoMeta:
     @property
     def lens_display(self) -> str:
         return " ".join(self.lens.split())
+
+    @property
+    def equivalent_focal_length(self) -> Optional[float]:
+        """Return the 35mm-equivalent focal length, or None when unknown."""
+        if self.focal_35mm:
+            return float(self.focal_35mm)
+        return self._focal_from_focal_plane()
+
+    def _focal_from_focal_plane(self) -> Optional[float]:
+        focal = self.focal_length
+        x_res = self.focal_plane_x
+        y_res = self.focal_plane_y
+        if not focal or not x_res or not y_res or x_res <= 0 or y_res <= 0:
+            return None
+        if not self.width or not self.height:
+            return None
+        unit_mm = {2: 25.4, 3: 10.0}.get(self.focal_plane_unit or 0)
+        if not unit_mm:
+            return None
+        sensor_w = self.width / x_res * unit_mm
+        sensor_h = self.height / y_res * unit_mm
+        diagonal = math.hypot(sensor_w, sensor_h)
+        if diagonal <= 1.0 or diagonal > 500:
+            return None
+        crop = 43.266615 / diagonal
+        if not 0.3 <= crop <= 30:
+            return None
+        return focal * crop
 
     @property
     def has_gps(self) -> bool:
@@ -382,6 +414,12 @@ def read_meta(path: str) -> PhotoMeta:
         except (TypeError, ValueError):
             iso = None
     focal_length = _float(tags.get("FocalLength"))
+    focal_35mm_value = _float(tags.get("FocalLengthIn35mmFilm"))
+    focal_35mm = int(round(focal_35mm_value)) if focal_35mm_value else None
+    focal_plane_unit = None
+    unit_value = _float(tags.get("FocalPlaneResolutionUnit"))
+    if unit_value:
+        focal_plane_unit = int(round(unit_value))
 
     raw_date = _clean(tags.get("DateTimeOriginal")) or _clean(tags.get("DateTime"))
     date_text = ""
@@ -399,6 +437,10 @@ def read_meta(path: str) -> PhotoMeta:
         exposure_time=exposure_time,
         iso=iso,
         focal_length=focal_length,
+        focal_35mm=focal_35mm,
+        focal_plane_x=_float(tags.get("FocalPlaneXResolution")),
+        focal_plane_y=_float(tags.get("FocalPlaneYResolution")),
+        focal_plane_unit=focal_plane_unit,
         datetime=date_text,
         artist=_clean(tags.get("Artist")),
         copyright=_clean(tags.get("Copyright")),
@@ -407,8 +449,27 @@ def read_meta(path: str) -> PhotoMeta:
     )
 
 
-def format_exposure(meta: PhotoMeta) -> str:
-    focal = f"{meta.focal_length:g}mm" if meta.focal_length else ""
+def focal_text(meta: PhotoMeta, mode: str = "physical") -> str:
+    """Format the focal length for the selected display mode.
+
+    Falls back to the physical focal length when no equivalent value exists.
+    """
+    physical = f"{meta.focal_length:g}mm" if meta.focal_length else ""
+    if not physical:
+        return ""
+    equivalent = meta.equivalent_focal_length
+    if equivalent is None:
+        return physical
+    eq = f"{equivalent:.0f}mm eq."
+    if mode == "both":
+        return f"{physical} ({eq})"
+    if mode == "equivalent":
+        return eq
+    return physical
+
+
+def format_exposure(meta: PhotoMeta, focal_mode: str = "physical") -> str:
+    focal = focal_text(meta, focal_mode)
     core = []
     if meta.f_number:
         core.append(f"f/{meta.f_number:g}")
@@ -422,7 +483,7 @@ def format_exposure(meta: PhotoMeta) -> str:
         core.append(f"ISO{meta.iso}")
     exposure = "   ".join(core)
     if focal and exposure:
-        return f"{focal}  {exposure}"
+        return f"{focal}   {exposure}"
     return focal or exposure
 
 

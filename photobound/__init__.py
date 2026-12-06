@@ -1,6 +1,6 @@
 """PhotoBound - add information borders to photographs."""
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 # Software author information, shown in the UI only. Never written to photos.
 APP_AUTHOR_NAME = "W_Linus BH8PHG"

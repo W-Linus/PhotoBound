@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PhotoBound.Base" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F3F4F6</item>
+        <item name="android:colorAccent">#1F6FEB</item>
+        <item name="android:colorPrimary">#1F6FEB</item>
+        <item name="android:colorPrimaryDark">#FFFFFF</item>
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#1B1B1F</item>
+    </style>
+
+    <style name="Theme.PhotoBound" parent="Theme.PhotoBound.Base" />
+</resources>

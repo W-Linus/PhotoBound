@@ -1,6 +1,6 @@
 # PhotoBound 打包说明
 
-当前版本：`1.0.1`
+当前版本：`1.0.2`
 
 ## 1. 准备项目内环境
 
@@ -74,7 +74,7 @@ Start-Process .\dist\PhotoBound.exe
 Get-Process PhotoBound
 ```
 
-正常运行时进程应保持存活，窗口标题显示 `PhotoBound 1.0.1`。
+正常运行时进程应保持存活，窗口标题显示 `PhotoBound 1.0.2`。
 
 ## 7. 分发前检查
 

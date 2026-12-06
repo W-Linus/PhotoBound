@@ -1,14 +1,15 @@
-# PhotoBound 1.0.0
+# PhotoBound 1.0.2
 
 ![PhotoBound 图标](assets/app_icon.png)
 
-PhotoBound 是一个 Windows 桌面照片信息边框工具：读取照片 EXIF，把相机、镜头、曝光参数、拍摄时间、位置和版权信息排进画面边框，适合摄影作品归档与分享。当前版本：`1.0.1`。
+PhotoBound 是一个 Windows 桌面与 Android 照片信息边框工具：读取照片 EXIF，把相机、镜头、曝光参数、拍摄时间、位置和版权信息排进画面边框，适合摄影作品归档与分享。Windows 与 Android 当前版本统一为 `1.0.2`。
 
 ## 功能
 
 - 拖放或批量添加照片，支持 JPG / JPEG / PNG / TIF / TIFF / WEBP / BMP。
 - 实时预览边框效果，支持全分辨率导出和批量导出。
 - 读取相机、镜头、焦距、光圈、快门、ISO、拍摄时间、GPS 等 EXIF。
+- 焦距支持「物理焦距 / 物理 + 等效 135 / 仅等效 135」三种显示方式，默认物理焦距；等效值优先读 EXIF，缺失时按焦平面参数推算，仍无数据则回退物理焦距。
 - 品牌按 Make/Model 自动匹配，也可在界面手动指定；理光与宾得、松下与 LUMIX 分开识别。
 - 彩色徽标 / 简约字标两种 Logo 风格可切换，简约字标会在浅色和深色背景上自动反色。
 - Logo 尺寸滑杆默认 85%，可在 70%–130% 间调节，彩色和简约风格同时生效并持久化。
@@ -28,6 +29,18 @@ PhotoBound 是一个 Windows 桌面照片信息边框工具：读取照片 EXIF�
 | `magazine` | 杂志留白 | 大留白 + 杂志式底部标题 |
 | `dark` | 暗色版 | 深色底 + 圆角照片 + 高对比文字 |
 | `blur` | 模糊背景 | 照片放大模糊铺底，模糊量和加暗量可调 |
+
+## 焦距显示
+
+「显示字段 → 焦距显示」提供三种模式：
+
+| 模式 | 示例 | 说明 |
+| --- | --- | --- |
+| 物理焦距 | `50mm` | 默认，沿用原有显示方式 |
+| 物理 + 等效 135 | `50mm (75mm eq.)` | 同时显示实际焦距与 35mm 等效值 |
+| 仅等效 135 | `75mm eq.` | 只显示 35mm 等效值 |
+
+等效焦距优先读取 EXIF `FocalLengthIn35mmFilm`；没有该标签时，使用 `FocalPlaneXResolution`、`FocalPlaneYResolution`、`FocalPlaneResolutionUnit` 与照片像素尺寸推算传感器对角线及裁切系数。两种数据都取不到时保持物理焦距，不生成估算值。双焦距模式会按文字宽度调整经典底栏与暗色版右侧信息栏，避免参数被截断，6 种版式均生效。
 
 ## 字体与 Logo
 
@@ -72,7 +85,7 @@ Logo 商标归各品牌所有，仅用于照片信息识别。字体授权文件
 - 边框上的「署名」和「版权」是照片画面配置，可在界面单独填写；留空时按原有逻辑回退。
 - GPS 坐标按原始精度读取；地址默认解析为「道路/门牌 + 区县 + 市 + 省 + 国家」，不输出街道办、社区等冗余层级。
 
-## 安装与运行
+## Windows 安装与运行
 
 推荐 Windows 10/11 + Python 3.12。
 
@@ -88,7 +101,7 @@ python -m venv .venv --system-site-packages
 dist\PhotoBound.exe
 ```
 
-## 打包
+## Windows 打包
 
 完整步骤见 [BUILD.md](BUILD.md)。简要命令：
 
@@ -102,6 +115,24 @@ dist\PhotoBound.exe
 ```
 
 输出为 `dist\PhotoBound.exe`，已包含 Python 运行时、Qt5 插件、字体、Logo 和应用图标。图标生成脚本为 [tools/make_icon.py](tools/make_icon.py)。
+
+## 安卓版
+
+Android 版源码位于 [android/](android/)，与 Windows 版共用 6 种版式、品牌识别规则和官方 Logo 资源，当前版本 `1.0.2`。
+
+- 系统要求：Android 8.0（API 26）及以上；compileSdk / targetSdk 35。
+- 构建环境：JDK 17、Android SDK，项目自带 Gradle Wrapper 8.9。
+- 构建命令：
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+
+- Gradle 默认产物：`android\app\build\outputs\apk\debug\app-debug.apk`。
+- Release 附件：`PhotoBound-1.0.2-debug.apk`，可从 GitHub Releases 下载。
+
+1.0.2 安卓端同步支持焦距显示三选项，并完成相册导入与预览性能调整：Android 13 及以上使用系统 Photo Picker 多选导入，旧系统回退到相册选择器，同时保留 SAF 文件选择；预览按长边 1100 像素采样解码，配合 LRU 位图缓存、输入防抖和任务标记，减少大图预览卡顿与过期结果覆盖。
 
 ## 配置与导出路径
 
@@ -126,9 +157,10 @@ main.py                 程序入口
 photobound/             界面、渲染、EXIF、地理编码与打包路径适配
 assets/                 字体、官方 Logo、应用图标
 assets/logos/SOURCES.txt  品牌 Logo 来源与处理说明
+android/                Android 版源码（Kotlin，Gradle 构建）
 tools/make_icon.py      应用图标生成脚本
 version_info.txt        Windows 版本资源
 BUILD.md                打包与重新构建说明
 ```
 
-本仓库不包含用户照片、导出成品或 `style-reference.png`、`simple-logo-reference.png` 等素材；`PHG_*.jpg`、`exports/`、`dist/`、`build/`、`.venv/`、`__pycache__/` 均已忽略。
+本仓库不包含用户照片、导出成品或 `style-reference.png`、`simple-logo-reference.png` 等素材；`PHG_*.jpg`、`exports/`、`展示/`、`dist/`、`build/`、`.venv/`、`__pycache__/` 以及 `android/app/build/`、`android/.gradle/`、`android/dist/` 等构建产物均已忽略。

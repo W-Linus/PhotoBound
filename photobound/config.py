@@ -65,6 +65,7 @@ class AppConfig:
     logo_style: str = "color"  # color | simple
     logo_scale: float = 0.85
     auto_check_updates: bool = True
+    focal_display: str = "physical"  # physical | both | equivalent
     location_mode: str = "coords"  # off | coords | address
     blur_amount: int = 35
     blur_darken: int = 30
@@ -84,6 +85,7 @@ class AppConfig:
             "font",
             "background",
             "logo_style",
+            "focal_display",
             "location_mode",
             "artist",
             "copyright",
@@ -95,6 +97,8 @@ class AppConfig:
                 setattr(cfg, name, value)
         if cfg.logo_style not in ("color", "simple"):
             cfg.logo_style = "color"
+        if cfg.focal_display not in ("physical", "both", "equivalent"):
+            cfg.focal_display = "physical"
         try:
             cfg.margin_scale = min(2.0, max(0.5, float(data.get("margin_scale", 1.0))))
         except (TypeError, ValueError):
@@ -132,6 +136,7 @@ class AppConfig:
             "logo_style": self.logo_style,
             "logo_scale": self.logo_scale,
             "auto_check_updates": self.auto_check_updates,
+            "focal_display": self.focal_display,
             "location_mode": self.location_mode,
             "blur_amount": self.blur_amount,
             "blur_darken": self.blur_darken,

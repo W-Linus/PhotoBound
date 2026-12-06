@@ -1,0 +1,25 @@
+PhotoBound 品牌 Logo 来源
+=========================
+
+这些文件是各品牌官方 logo / wordmark 的 PNG 版本，商标归各品牌所有，仅用于照片信息识别。
+图片来自 Wikimedia Commons / Wikipedia 文件页、OnePlus 官方品牌资源包，以及
+logo-teka / brandlogos 收录的官方矢量文件。未使用脚本绘制或占位图。
+
+文件名约定：
+- <brand>.png            彩色 / 官方 logo，用于“彩色徽标”风格
+- <brand>_wordmark.png   仅品牌名的官方 wordmark，用于“简约字标”单色渲染
+
+主要来源：
+- Nikon / Canon / Sony / Fujifilm / Leica / Panasonic / LUMIX / Ricoh / Pentax /
+  Hasselblad / Samsung / Huawei / Honor / Xiaomi / OPPO / vivo / realme / Google /
+  Nokia：Wikimedia Commons 对应官方 logo 文件。
+- OM System / DJI / Apple / Motorola / Nothing：English Wikipedia 对应官方 logo 文件。
+- OnePlus：OnePlus 官方 Brand Assets ZIP 中的 OnePlus_LU_Red_RGB.png。
+- Nikon wordmark、Leica wordmark、Xiaomi wordmark、Ricoh wordmark、OM System
+  wordmark：logo-teka 收录的官方文字版 logo。
+- Apple wordmark：取自 brandlogos 收录的 Apple Computer 官方组合 logo。
+- Motorola、OnePlus、Xiaomi、Ricoh、Nothing、OM System、Apple 的 wordmark 由官方
+  组合 logo 裁出文字部分；只做透明背景提取、裁剪、等比缩放，未改变字形。
+- 简约风格在运行时统一转为单色，不保留原彩色，也不会出现白底方块。
+
+如果后续需要替换某个品牌资源，直接覆盖同名文件即可，渲染代码不需要改动。
