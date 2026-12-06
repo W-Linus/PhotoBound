@@ -91,3 +91,17 @@ Get-Process PhotoBound
 $env:QT_QPA_PLATFORM = "offscreen"
 .\.venv\Scripts\python -m unittest discover -s tests -v
 ```
+
+## 8. 发布 Release 时的编码
+
+Windows PowerShell 5.1 使用 `powershell -File` 执行无 BOM 的 UTF-8 脚本时，会按系统 ANSI（中文环境为 GBK）读取源文件。脚本里的中文 here-string 会在发送 JSON 之前就变成乱码，即使请求体随后按 UTF-8 编码也无法恢复。
+
+发布时不要把中文 changelog 直接内联在 PowerShell 脚本里。将正文写入 UTF-8 文件，例如 `release-notes/vX.Y.Z.md`，再通过 API 或 `gh release edit --notes-file` 提交：
+
+```powershell
+$env:GITHUB_TOKEN = "<token>"
+.\.venv\Scripts\python tools\update_release_notes.py vX.Y.Z release-notes\vX.Y.Z.md
+Remove-Item Env:\GITHUB_TOKEN
+```
+
+发布后必须用 API 取回 `body` 检查中文，并确认 `name`、`tag_name` 和附件列表正常。不要用 PowerShell 管道直接打印中文正文作为唯一验证，管道编码也可能造成误判。
