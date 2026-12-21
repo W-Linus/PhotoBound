@@ -67,6 +67,75 @@ object JpegExif {
         return out.toByteArray()
     }
 
+    /**
+     * Returns a copy of the APP1 segment with the IFD0 Orientation tag set to
+     * [orientation]. The decoded pixels are already upright, so exporting the
+     * original Orientation value would rotate the image a second time.
+     */
+    fun withOrientation(exifSegment: ByteArray?, orientation: Int = 1): ByteArray? {
+        if (exifSegment == null) return null
+        val copy = exifSegment.copyOf()
+        val tiffStart = 10 // FF E1 + length + "Exif\0\0"
+        if (copy.size < tiffStart + 8) return copy
+        val little = copy[tiffStart] == 'I'.code.toByte() &&
+            copy[tiffStart + 1] == 'I'.code.toByte()
+        val big = copy[tiffStart] == 'M'.code.toByte() &&
+            copy[tiffStart + 1] == 'M'.code.toByte()
+        if (!little && !big) return copy
+        if (readU16(copy, tiffStart + 2, little) != 42) return copy
+        val ifd0 = readU32(copy, tiffStart + 4, little) ?: return copy
+        val count = readU16(copy, tiffStart + ifd0.toInt(), little) ?: return copy
+        if (count <= 0 || count > 512) return copy
+        for (index in 0 until count) {
+            val entry = tiffStart + ifd0.toInt() + 2 + index * 12
+            if (entry + 12 > copy.size) return copy
+            if (readU16(copy, entry, little) != 0x0112) continue
+            val type = readU16(copy, entry + 2, little) ?: return copy
+            when (type) {
+                3 -> writeU16(copy, entry + 8, orientation, little)
+                4 -> writeU32(copy, entry + 8, orientation.toLong(), little)
+            }
+            return copy
+        }
+        return copy
+    }
+
+    private fun readU16(bytes: ByteArray, offset: Int, little: Boolean): Int? {
+        if (offset < 0 || offset + 2 > bytes.size) return null
+        val a = bytes[offset].toInt() and 0xFF
+        val b = bytes[offset + 1].toInt() and 0xFF
+        return if (little) a or (b shl 8) else (a shl 8) or b
+    }
+
+    private fun readU32(bytes: ByteArray, offset: Int, little: Boolean): Long? {
+        if (offset < 0 || offset + 4 > bytes.size) return null
+        val b0 = bytes[offset].toLong() and 0xFF
+        val b1 = bytes[offset + 1].toLong() and 0xFF
+        val b2 = bytes[offset + 2].toLong() and 0xFF
+        val b3 = bytes[offset + 3].toLong() and 0xFF
+        return if (little) b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+        else (b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3
+    }
+
+    private fun writeU16(bytes: ByteArray, offset: Int, value: Int, little: Boolean) {
+        if (offset < 0 || offset + 2 > bytes.size) return
+        if (little) {
+            bytes[offset] = (value and 0xFF).toByte()
+            bytes[offset + 1] = ((value shr 8) and 0xFF).toByte()
+        } else {
+            bytes[offset] = ((value shr 8) and 0xFF).toByte()
+            bytes[offset + 1] = (value and 0xFF).toByte()
+        }
+    }
+
+    private fun writeU32(bytes: ByteArray, offset: Int, value: Long, little: Boolean) {
+        if (offset < 0 || offset + 4 > bytes.size) return
+        for (index in 0 until 4) {
+            val shift = if (little) index * 8 else (3 - index) * 8
+            bytes[offset + index] = ((value shr shift) and 0xFF).toByte()
+        }
+    }
+
     private fun startsWithExif(payload: ByteArray): Boolean {
         for (index in EXIF_HEADER.indices) {
             if (payload[index] != EXIF_HEADER[index]) return false

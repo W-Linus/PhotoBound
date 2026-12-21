@@ -1,8 +1,8 @@
-# PhotoBound 1.0.2
+# PhotoBound 1.0.3
 
 ![PhotoBound 图标](assets/app_icon.png)
 
-PhotoBound 是一个 Windows 桌面与 Android 照片信息边框工具：读取照片 EXIF，把相机、镜头、曝光参数、拍摄时间、位置和版权信息排进画面边框，适合摄影作品归档与分享。Windows 与 Android 当前版本统一为 `1.0.2`。
+PhotoBound 是一个 Windows 桌面与 Android 照片信息边框工具：读取照片 EXIF，把相机、镜头、曝光参数、拍摄时间、位置和版权信息排进画面边框，适合摄影作品归档与分享。Windows 与 Android 当前版本均为 `1.0.3`。
 
 ## 功能
 
@@ -15,7 +15,10 @@ PhotoBound 是一个 Windows 桌面与 Android 照片信息边框工具：读取
 - Logo 尺寸滑杆默认 85%，可在 70%–130% 间调节，彩色和简约风格同时生效并持久化。
 - 基于 GitHub Releases 检查更新，启动自动检查可关闭，也可从「帮助 → 检查更新」手动触发。
 - 可选显示拍摄位置，默认使用 OpenStreetMap，也可填写高德 Web 服务 Key 提高国内地址精度。
-- 导出时原样保留照片 EXIF，不写入软件作者信息。
+- 可选显示曝光补偿、测光模式、白平衡、曝光程序、海拔等进阶参数，默认关闭；Android 端另含闪光灯与色彩空间。
+- 测光模式按品牌显示对应称呼，例如尼康「矩阵测光」、佳能「评价测光」、索尼/富士「多重测光」。
+- 预览区顶部提供显眼的「查看 EXIF」入口，弹窗展示完整 EXIF、GPS、方向、软件、作者/版权与像素尺寸，并尽量读取 Nikon、Canon、Sony、Fujifilm、Pentax 等厂商 MakerNotes 快门次数。
+- 导出时保留照片 EXIF，并将 Orientation 归一化为 1，避免竖图被二次旋转。
 - 照片边框上的「署名 / 版权」为独立配置，只影响画面文字。
 - 界面状态栏展示软件作者：`W_Linus BH8PHG · bh8phg@qq.com`。
 
@@ -29,6 +32,14 @@ PhotoBound 是一个 Windows 桌面与 Android 照片信息边框工具：读取
 | `magazine` | 杂志留白 | 大留白 + 杂志式底部标题 |
 | `dark` | 暗色版 | 深色底 + 圆角照片 + 高对比文字 |
 | `blur` | 模糊背景 | 照片放大模糊铺底，模糊量和加暗量可调 |
+
+## 附加字段与排版
+
+- 附加参数使用统一分隔写法，例如 `0EV · 矩阵测光 · 白平衡 手动 · 光圈优先 · 海拔 4680.5m`。
+- 经典底栏、上下双栏、暗色版把附加参数放在曝光三要素正下方，形成「三要素一行 / 附加参数一行」。
+- 模糊背景版把参数与附加信息压缩为三行，收紧行距与上下留白，底栏高度随内容自适应。
+- 六种版式的 logo 都与信息块整体垂直居中；同一信息栏先保证各行完整显示，再按统一比例缩小字号，避免左右或行间字号跳变。
+- 快门次数支持表与测光称呼映射见 [docs/EXIF-shutter-count.md](docs/EXIF-shutter-count.md)。
 
 ## 焦距显示
 
@@ -118,7 +129,7 @@ dist\PhotoBound.exe
 
 ## 安卓版
 
-Android 版源码位于 [android/](android/)，与 Windows 版共用 6 种版式、品牌识别规则和官方 Logo 资源，当前版本 `1.0.2`（versionCode 5）。
+Android 版源码位于 [android/](android/)，与 Windows 版共用 6 种版式、品牌识别规则和官方 Logo 资源，当前版本 `1.0.3`（versionCode 9）。
 
 - 系统要求：Android 8.0（API 26）及以上；compileSdk / targetSdk 35。
 - 构建环境：JDK 17、Android SDK，项目自带 Gradle Wrapper 8.9。
@@ -130,9 +141,18 @@ cd android
 ```
 
 - Gradle 默认产物：`android\app\build\outputs\apk\debug\app-debug.apk`。
-- Release 附件：`PhotoBound-1.0.2-debug.apk`，可从 GitHub Releases 下载。
+- Release 附件：`PhotoBound-1.0.3-debug.apk`，可从 GitHub Releases 下载。
 
-1.0.2 安卓端同步支持焦距显示三选项，并完成导入、预览与导出体验调整：
+1.0.3 安卓端与 Windows 同步：
+
+- 按 EXIF Orientation 转正显示，导出时将 Orientation 归一化为 1，其余 EXIF 保留。
+- 新增曝光补偿、测光模式、白平衡、曝光程序、海拔、闪光灯、色彩空间等可选字段。
+- 新增「查看 EXIF」入口，并解析 Nikon、Canon、Sony、Fujifilm、Pentax 等厂商 MakerNotes 快门次数。
+- 测光模式按厂商称呼显示，例如矩阵测光、评价测光、多重测光。
+- 信息栏排版同步：附加参数放在三要素下方、模糊背景信息区压缩、logo 垂直居中、同栏统一缩放。
+- 版本号 `1.0.3`，versionCode 9。
+
+1.0.2 历史更新：
 
 - 相册 / 文件双导入：Android 13 及以上使用系统 Photo Picker 多选，旧系统回退相册选择器；同时保留「浏览文件」SAF 文件入口。
 - 预览固定：预览卡片位于参数滚动区域之外，滚动调整参数时保持可见。
@@ -166,6 +186,7 @@ assets/logos/SOURCES.txt  品牌 Logo 来源与处理说明
 android/                Android 版源码（Kotlin，Gradle 构建）
 tools/make_icon.py      应用图标生成脚本
 version_info.txt        Windows 版本资源
+docs/EXIF-shutter-count.md 快门次数支持表、测光称呼与排版规则
 BUILD.md                打包与重新构建说明
 ```
 

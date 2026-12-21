@@ -26,7 +26,7 @@ class MetaFormatTest {
     fun focalDisplayModes() {
         val meta = PhotoMeta(focalLength = 50.0, focalLength35mm = 75)
         assertEquals("50mm", MetaFormat.formatFocal(meta, "physical"))
-        assertEquals("50mm (75mm eq.)", MetaFormat.formatFocal(meta, "both"))
+        assertEquals("50mm  (75mm eq.)", MetaFormat.formatFocal(meta, "both"))
         assertEquals("75mm eq.", MetaFormat.formatFocal(meta, "equivalent"))
     }
 
@@ -48,7 +48,7 @@ class MetaFormatTest {
             focalLength35mm = 75
         )
         assertEquals(
-            "50mm (75mm eq.)  f/1.8   1/200s   ISO100",
+            "50mm  (75mm eq.)  f/1.8   1/200s   ISO100",
             MetaFormat.formatExposure(meta, "both")
         )
         assertEquals(

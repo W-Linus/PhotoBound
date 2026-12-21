@@ -8,7 +8,13 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from .config import AppConfig
-from .exif_reader import PhotoMeta, copyright_text, format_exposure, read_source_exif
+from .exif_reader import (
+    PhotoMeta,
+    copyright_text,
+    format_exposure,
+    format_extras,
+    read_source_exif,
+)
 from .fonts import ASSETS_DIR, FontBook
 
 
@@ -214,6 +220,56 @@ class Renderer:
         fitted["size"] = size
         return fitted
 
+    def _scale_line(self, line: dict, factor: float) -> dict:
+        if factor >= 0.999:
+            return line
+        base = max(6, int(line.get("size", 12)))
+        size = max(3, int(round(base * factor)))
+        if size == base:
+            return line
+        weight = 700 if line.get("bold") else 400
+        scaled = dict(line)
+        scaled["font"] = self.fonts.get(line.get("family", "Barlow"), weight, size)
+        scaled["cjk"] = self.fonts.cjk(bool(line.get("bold")), size)
+        scaled["size"] = size
+        return scaled
+
+    def _fit_together(self, groups: list) -> list:
+        """Scale all lines in a bar with one factor so every line still fits."""
+        cleaned = []
+        factor = 1.0
+        for lines, max_width in groups:
+            lines = [line for line in lines if line["text"]]
+            cleaned.append(lines)
+            if not max_width or max_width <= 0:
+                continue
+            for line in lines:
+                width = self._measure(line["text"], line["font"], line["cjk"])
+                if width > 0:
+                    factor = min(factor, max_width / width)
+        if factor >= 0.999:
+            return cleaned
+        factor = max(factor, 0.2)
+        scaled = cleaned
+        for _ in range(4):
+            scaled = [
+                [self._scale_line(line, factor) for line in lines] for lines in cleaned
+            ]
+            fits = True
+            for (_, max_width), result in zip(groups, scaled):
+                if not max_width or max_width <= 0:
+                    continue
+                if any(
+                    self._measure(line["text"], line["font"], line["cjk"]) > max_width
+                    for line in result
+                ):
+                    fits = False
+                    break
+            if fits:
+                return scaled
+            factor *= 0.97
+        return scaled
+
     def _draw_lines(
         self,
         draw: ImageDraw.ImageDraw,
@@ -275,6 +331,7 @@ class Renderer:
             "exposure": format_exposure(meta, cfg.focal_display)
             if fields.get("exposure")
             else "",
+            "extras": format_extras(meta, fields),
             "datetime": meta.datetime if fields.get("datetime") else "",
             "location": location,
             "copyright": copyright_text(meta, cfg) if fields.get("copyright") else "",
@@ -369,6 +426,8 @@ class Renderer:
         )
         if secondary:
             lines.append(self._line(cfg, secondary, f_secondary, False, colors["secondary"]))
+        if fields.get("extras"):
+            lines.append(self._line(cfg, fields["extras"], f_small, False, colors["secondary"]))
         tertiary = "  ·  ".join(
             part for part in (fields["location"], fields["copyright"]) if part
         )
@@ -401,50 +460,72 @@ class Renderer:
         right = []
         if fields["exposure"]:
             right.append(self._line(cfg, fields["exposure"], f_primary, True, colors["primary"]))
+        if fields["extras"]:
+            right.append(self._line(cfg, fields["extras"], f_small, False, colors["secondary"]))
         if fields["datetime"]:
             right.append(self._line(cfg, fields["datetime"], f_secondary, False, colors["secondary"]))
 
         gap = W * 0.0055
+        pad_top = round(W * (0.018 if dark else 0.010))
+        pad_bottom = round(W * 0.020)
         block_h = max(self._block_height(left, gap), self._block_height(right, gap), 0)
-        pad_top = round(W * (0.020 if dark else 0.010))
-        pad_bottom = round(W * (0.026 if dark else 0.028))
         bar_h = max(pad_top + block_h + pad_bottom, round(W * 0.045))
+
+        logo_max_h = min(W * 0.044, max(W * 0.02, bar_h - W * 0.016))
+        logo = self._prepare_logo(meta, cfg, colors, W * 0.17, logo_max_h, on_dark)
+        logo_w = logo.width if logo else 0
+        logo_h = logo.height if logo else 0
+
+        def geometry(lines_left: list, lines_right: list) -> tuple:
+            right_edge = margin + W - round(W * 0.008)
+            right_width = round(W * 0.255)
+            if lines_right:
+                needed = max(
+                    self._measure(line["text"], line["font"], line["cjk"])
+                    for line in lines_right
+                )
+                right_width = max(
+                    right_width,
+                    min(round(W * 0.42), round(needed + W * 0.012)),
+                )
+            right_x = right_edge - right_width
+            divider_x = right_x - round(W * 0.014)
+            if logo:
+                logo_right = (divider_x - round(W * 0.012)) if lines_right else right_edge
+                logo_x = logo_right - logo_w
+            else:
+                logo_x = 0
+            if lines_right:
+                left_max = (logo_x - round(W * 0.012) - margin) if logo else (
+                    right_x - round(W * 0.03) - margin
+                )
+            else:
+                left_max = (logo_x - round(W * 0.012) - margin) if logo else (
+                    right_edge - margin
+                )
+            left_max = max(W * 0.2, left_max)
+            return right_edge, right_x, divider_x, logo_x, left_max
+
+        right_edge, right_x, _, _, left_max = geometry(left, right)
+        left, right = self._fit_together(
+            [(left, left_max), (right, right_edge - right_x)]
+        )
+        right_edge, right_x, divider_x, logo_x, left_max = geometry(left, right)
+        left, right = self._fit_together(
+            [(left, left_max), (right, right_edge - right_x)]
+        )
+        right_edge, right_x, divider_x, logo_x, left_max = geometry(left, right)
+
+        left_h = self._block_height(left, gap)
+        right_h = self._block_height(right, gap)
+        content_h = max(left_h, right_h, logo_h, 0)
+        bar_h = max(pad_top + content_h + pad_bottom, round(W * 0.045))
 
         canvas = Image.new("RGB", (W + 2 * margin, margin + H + bar_h), colors["bg"])
         if dark:
             self._paste_rounded(canvas, photo, (margin, margin), max(2, round(W * 0.006)))
         else:
             canvas.paste(photo, (margin, margin))
-
-        right_edge = margin + W - round(W * 0.008)
-        right_width = round(W * 0.255)
-        if right:
-            needed = max(
-                self._measure(line["text"], line["font"], line["cjk"]) for line in right
-            )
-            right_width = max(
-                right_width,
-                min(round(W * 0.42), round(needed + W * 0.012)),
-            )
-        right_x = right_edge - right_width
-        divider_x = right_x - round(W * 0.014)
-
-        logo_max_h = min(W * 0.044, max(W * 0.02, bar_h - W * 0.016))
-        logo = self._prepare_logo(meta, cfg, colors, W * 0.17, logo_max_h, on_dark)
-        logo_w = logo.width if logo else 0
-        logo_h = logo.height if logo else 0
-        if logo:
-            logo_right = (divider_x - round(W * 0.012)) if right else right_edge
-            logo_x = logo_right - logo_w
-        else:
-            logo_right = 0
-            logo_x = 0
-
-        if right:
-            left_max = (logo_x - round(W * 0.012) - margin) if logo else (right_x - round(W * 0.03) - margin)
-        else:
-            left_max = (logo_x - round(W * 0.012) - margin) if logo else (right_edge - margin)
-        left_max = max(W * 0.2, left_max)
 
         bar_top = margin + H
         text_top = bar_top + pad_top
@@ -456,19 +537,30 @@ class Renderer:
             )
 
         draw = ImageDraw.Draw(canvas)
-        left_h = self._draw_lines(draw, left, text_top, gap, x=margin, max_width=left_max)
-        right_h = self._draw_lines(
-            draw, right, text_top, gap, x=right_x, max_width=(right_edge - right_x)
+        self._draw_lines(
+            draw,
+            left,
+            text_top + (content_h - left_h) // 2,
+            gap,
+            x=margin,
+            max_width=left_max,
+        )
+        self._draw_lines(
+            draw,
+            right,
+            text_top + (content_h - right_h) // 2,
+            gap,
+            x=right_x,
+            max_width=(right_edge - right_x),
         )
 
         if logo:
-            content_h = max(left_h, right_h, logo_h)
             logo_y = text_top + (content_h - logo_h) // 2
             self._paste_logo(canvas, logo, logo_x, logo_y)
 
         if logo and right:
             line_top = text_top + round(W * 0.003)
-            line_bottom = text_top + max(left_h, right_h, logo_h) - round(W * 0.003)
+            line_bottom = text_top + content_h - round(W * 0.003)
             width = max(1, round(W * 0.0009))
             draw.rectangle([divider_x, line_top, divider_x + width, line_bottom], fill=colors["hairline"])
 
@@ -503,39 +595,8 @@ class Renderer:
         gap = W * 0.0055
         text_x = margin + (logo_w + round(W * 0.018) if logo else 0)
         right_edge = margin + W - round(W * 0.008)
-        top_block_h = max(self._block_height(top_left, gap), self._block_height(top_right, gap), logo_h)
-        top_h = max(round(W * 0.062), round(W * 0.018) * 2 + top_block_h)
-
-        bottom_left = []
-        if fields["lens"]:
-            bottom_left.append(self._line(cfg, fields["lens"], f_primary, True, colors["primary"]))
-        bottom_right = []
-        if fields["exposure"]:
-            bottom_right.append(self._line(cfg, fields["exposure"], f_primary, True, colors["primary"]))
-        bottom_block_h = max(
-            self._block_height(bottom_left, gap), self._block_height(bottom_right, gap), 0
-        )
-        bottom_h = max(round(W * 0.062), round(W * 0.020) * 2 + bottom_block_h)
-
-        canvas = Image.new("RGB", (W + 2 * margin, top_h + H + bottom_h), colors["bg"])
-        canvas.paste(photo, (margin, top_h))
-
-        draw = ImageDraw.Draw(canvas)
-        hair = max(1, round(W * 0.0008))
-        draw.rectangle([margin, top_h - hair, margin + W, top_h - 1], fill=colors["hairline"])
-        draw.rectangle([margin, top_h + H, margin + W, top_h + H + hair - 1], fill=colors["hairline"])
-
-        left_block_h = self._block_height(top_left, gap)
         left_w = right_edge - text_x - round(W * 0.26) if top_right else right_edge - text_x
-        self._draw_lines(
-            draw,
-            top_left,
-            (top_h - left_block_h) // 2,
-            gap,
-            x=text_x,
-            max_width=max(W * 0.2, left_w),
-        )
-        right_block_h = self._block_height(top_right, gap)
+        left_max = max(W * 0.2, left_w)
         left_needed = max(
             (self._measure(line["text"], line["font"], line["cjk"]) for line in top_left),
             default=0.0,
@@ -547,10 +608,64 @@ class Renderer:
                 round(W * 0.18),
                 min(round(W * 0.45), round(available)),
             )
+        top_left, top_right = self._fit_together(
+            [(top_left, left_max), (top_right, right_max)]
+        )
+        left_needed = max(
+            (self._measure(line["text"], line["font"], line["cjk"]) for line in top_left),
+            default=0.0,
+        )
+        if top_right:
+            available = right_edge - text_x - left_needed - round(W * 0.02)
+            right_max = max(
+                round(W * 0.18),
+                min(round(W * 0.45), round(available)),
+            )
+        top_left, top_right = self._fit_together(
+            [(top_left, left_max), (top_right, right_max)]
+        )
+        left_h = self._block_height(top_left, gap)
+        right_h = self._block_height(top_right, gap)
+        top_block_h = max(left_h, right_h, logo_h)
+        top_h = max(round(W * 0.062), round(W * 0.018) * 2 + top_block_h)
+
+        bottom_left = []
+        if fields["lens"]:
+            bottom_left.append(self._line(cfg, fields["lens"], f_primary, True, colors["primary"]))
+        bottom_right = []
+        if fields["exposure"]:
+            bottom_right.append(self._line(cfg, fields["exposure"], f_primary, True, colors["primary"]))
+        if fields["extras"]:
+            bottom_right.append(self._line(cfg, fields["extras"], f_small, False, colors["secondary"]))
+        bottom_left, bottom_right = self._fit_together(
+            [(bottom_left, W * 0.56), (bottom_right, W * 0.38)]
+        )
+        bottom_left_h = self._block_height(bottom_left, gap)
+        bottom_right_h = self._block_height(bottom_right, gap)
+        bottom_block_h = max(bottom_left_h, bottom_right_h)
+        bottom_h = max(round(W * 0.062), round(W * 0.020) * 2 + bottom_block_h)
+
+        canvas = Image.new("RGB", (W + 2 * margin, top_h + H + bottom_h), colors["bg"])
+        canvas.paste(photo, (margin, top_h))
+
+        draw = ImageDraw.Draw(canvas)
+        hair = max(1, round(W * 0.0008))
+        draw.rectangle([margin, top_h - hair, margin + W, top_h - 1], fill=colors["hairline"])
+        draw.rectangle([margin, top_h + H, margin + W, top_h + H + hair - 1], fill=colors["hairline"])
+
+        top_content_top = (top_h - top_block_h) // 2
+        self._draw_lines(
+            draw,
+            top_left,
+            top_content_top + (top_block_h - left_h) // 2,
+            gap,
+            x=text_x,
+            max_width=left_max,
+        )
         self._draw_lines(
             draw,
             top_right,
-            (top_h - right_block_h) // 2,
+            top_content_top + (top_block_h - right_h) // 2,
             gap,
             align="right",
             right_edge=right_edge,
@@ -561,24 +676,24 @@ class Renderer:
             self._paste_logo(canvas, logo, margin, (top_h - logo_h) // 2)
 
         bottom_top = top_h + H
+        bottom_content_top = bottom_top + (bottom_h - bottom_block_h) // 2
         self._draw_lines(
             draw,
             bottom_left,
-            bottom_top + (bottom_h - bottom_block_h) // 2,
+            bottom_content_top + (bottom_block_h - bottom_left_h) // 2,
             gap,
             x=margin,
             max_width=W * 0.56,
         )
-        if bottom_right:
-            self._draw_lines(
-                draw,
-                bottom_right,
-                bottom_top + (bottom_h - bottom_block_h) // 2,
-                gap,
-                align="right",
-                right_edge=right_edge,
-                max_width=W * 0.38,
-            )
+        self._draw_lines(
+            draw,
+            bottom_right,
+            bottom_content_top + (bottom_block_h - bottom_right_h) // 2,
+            gap,
+            align="right",
+            right_edge=right_edge,
+            max_width=W * 0.38,
+        )
         return canvas
 
     def _thin(self, photo: Image.Image, meta: PhotoMeta, cfg: AppConfig) -> Image.Image:
@@ -598,6 +713,7 @@ class Renderer:
         logo_h = logo.height if logo else 0
 
         lines = self._compact_lines(cfg, fields, f_primary, f_secondary, f_small, colors)
+        lines = self._fit_together([(lines, W * 0.60)])[0]
 
         block_h = self._block_height(lines, gap)
         pad_top = round(W * 0.010)
@@ -611,7 +727,7 @@ class Renderer:
         hair = max(1, round(W * 0.0008))
         draw.rectangle([margin, margin + H, margin + W, margin + H + hair - 1], fill=colors["hairline"])
 
-        text_top = margin + H + pad_top + max(0, (strip_h - pad_top - pad_bottom - block_h) // 2)
+        text_top = margin + H + (strip_h - block_h) // 2
         self._draw_lines(
             draw,
             lines,
@@ -643,19 +759,34 @@ class Renderer:
         }
         fields = self._fields(meta, cfg)
 
-        f_primary = W * 0.0130
-        f_secondary = W * 0.0110
-        f_small = W * 0.0098
-        gap = W * 0.0040
+        f_primary = W * 0.0118
+        f_secondary = W * 0.0098
+        f_small = W * 0.0090
+        gap = W * 0.0028
 
-        logo = self._prepare_logo(meta, cfg, colors, W * 0.14, W * 0.034, True)
+        logo = self._prepare_logo(meta, cfg, colors, W * 0.13, W * 0.027, True)
         logo_h = logo.height if logo else 0
 
-        lines = self._compact_lines(cfg, fields, f_primary, f_secondary, f_small, colors)
+        lines = []
+        if fields["exposure"]:
+            lines.append(self._line(cfg, fields["exposure"], f_primary, True, colors["primary"]))
+        secondary = "  ·  ".join(
+            part for part in (fields["lens"], fields["camera"], fields["datetime"]) if part
+        )
+        if secondary:
+            lines.append(self._line(cfg, secondary, f_secondary, False, colors["secondary"]))
+        detail = "  ·  ".join(
+            part for part in (fields["extras"], fields["location"], fields["copyright"]) if part
+        )
+        if detail:
+            lines.append(self._line(cfg, detail, f_small, False, colors["secondary"]))
+
+        lines = self._fit_together([(lines, W * 0.68)])[0]
+
         block_h = self._block_height(lines, gap)
-        pad_top = round(W * 0.012)
-        pad_bottom = round(W * 0.016)
-        footer_h = max(round(W * 0.075), pad_top + max(block_h, logo_h) + pad_bottom)
+        content_h = max(block_h, logo_h, 0)
+        pad = round(W * 0.009)
+        footer_h = max(round(W * 0.052), 2 * pad + content_h)
 
         canvas_w = W + 2 * margin
         canvas_h = margin + H + footer_h
@@ -665,9 +796,7 @@ class Renderer:
         canvas.paste(photo, (margin, margin))
 
         draw = ImageDraw.Draw(canvas)
-        text_top = margin + H + pad_top
-        if block_h < footer_h - pad_top - pad_bottom:
-            text_top += (footer_h - pad_top - pad_bottom - block_h) // 2
+        text_top = margin + H + (footer_h - block_h) // 2
         self._draw_lines(
             draw,
             lines,
@@ -675,15 +804,11 @@ class Renderer:
             gap,
             align="center",
             x=canvas_w // 2,
-            max_width=W * 0.60,
+            max_width=W * 0.68,
         )
         if logo:
-            self._paste_logo(
-                canvas,
-                logo,
-                margin,
-                margin + H + (footer_h - logo_h) // 2,
-            )
+            logo_y = margin + H + (footer_h - logo_h) // 2
+            self._paste_logo(canvas, logo, margin, logo_y)
         return canvas
 
     @staticmethod
@@ -737,10 +862,17 @@ class Renderer:
             right.append(self._line(cfg, fields["exposure"], f_primary * 0.66, True, colors["primary"]))
         if fields["datetime"]:
             right.append(self._line(cfg, fields["datetime"], f_secondary, False, colors["secondary"]))
+        if fields["extras"]:
+            right.append(self._line(cfg, fields["extras"], f_small, False, colors["secondary"]))
         if fields["location"]:
             right.append(self._line(cfg, fields["location"], f_small, False, colors["tertiary"]))
 
-        block_h = max(self._block_height(left, gap), self._block_height(right, gap), 0)
+        left, right = self._fit_together(
+            [(left, W * 0.55), (right, W * 0.38)]
+        )
+        left_h = self._block_height(left, gap)
+        right_h = self._block_height(right, gap)
+        block_h = max(left_h, right_h, 0)
         rule_y = top + H + round(W * 0.026)
         text_top = rule_y + round(W * 0.030)
         bottom_h = round(W * 0.026) + round(W * 0.030) + block_h + round(W * 0.040)
@@ -752,17 +884,23 @@ class Renderer:
         hair = max(1, round(W * 0.0008))
         draw.rectangle([side, rule_y, side + W, rule_y + hair - 1], fill=colors["hairline"])
 
-        self._draw_lines(draw, left, text_top, gap, x=side, max_width=W * 0.55)
-        if right:
-            self._draw_lines(
-                draw,
-                right,
-                text_top,
-                gap,
-                align="right",
-                right_edge=side + W,
-                max_width=W * 0.38,
-            )
+        self._draw_lines(
+            draw,
+            left,
+            text_top + (block_h - left_h) // 2,
+            gap,
+            x=side,
+            max_width=W * 0.55,
+        )
+        self._draw_lines(
+            draw,
+            right,
+            text_top + (block_h - right_h) // 2,
+            gap,
+            align="right",
+            right_edge=side + W,
+            max_width=W * 0.38,
+        )
         if logo:
             self._paste_logo(canvas, logo, side, (top - logo_h) // 2)
         return canvas

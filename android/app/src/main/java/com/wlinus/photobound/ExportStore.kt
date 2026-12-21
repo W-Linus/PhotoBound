@@ -33,7 +33,7 @@ object ExportStore {
             bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(70, 100), output)
             output.toByteArray()
         }
-        val data = JpegExif.inject(compressed, exifSegment)
+        val data = JpegExif.inject(compressed, JpegExif.withOrientation(exifSegment, 1))
         val fileName = "$baseName.jpg"
         return if (Build.VERSION.SDK_INT >= 29) {
             saveToMediaStore(context, fileName, data)

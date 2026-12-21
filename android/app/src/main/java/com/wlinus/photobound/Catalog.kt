@@ -35,7 +35,7 @@ object Fonts {
 }
 
 object AppInfo {
-    const val VERSION = "1.0.2"
+    const val VERSION = "1.0.3"
     const val AUTHOR_NAME = "W_Linus BH8PHG"
     const val AUTHOR_EMAIL = "bh8phg@qq.com"
 }

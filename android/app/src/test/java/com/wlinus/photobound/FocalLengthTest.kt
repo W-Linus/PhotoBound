@@ -45,7 +45,7 @@ class FocalLengthTest {
         val meta = ExifReader.read(RuntimeEnvironment.getApplication(), Uri.fromFile(file))
         assertEquals(50.0, meta.focalLength ?: 0.0, 0.001)
         assertEquals(75, meta.focalLength35mm)
-        assertEquals("50mm (75mm eq.)", MetaFormat.formatFocal(meta, "both"))
+        assertEquals("50mm  (75mm eq.)", MetaFormat.formatFocal(meta, "both"))
     }
 
     @Test
@@ -61,7 +61,7 @@ class FocalLengthTest {
 
         val meta = ExifReader.read(RuntimeEnvironment.getApplication(), Uri.fromFile(file))
         assertEquals(50, meta.focalLength35mm)
-        assertEquals("50mm (50mm eq.)", MetaFormat.formatFocal(meta, "both"))
+        assertEquals("50mm  (50mm eq.)", MetaFormat.formatFocal(meta, "both"))
         assertEquals("50mm eq.", MetaFormat.formatFocal(meta, "equivalent"))
     }
 

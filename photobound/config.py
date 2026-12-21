@@ -52,6 +52,11 @@ DEFAULT_FIELDS = {
     "datetime": True,
     "location": False,
     "copyright": False,
+    "exposure_compensation": False,
+    "metering": False,
+    "white_balance": False,
+    "exposure_program": False,
+    "altitude": False,
 }
 
 @dataclass

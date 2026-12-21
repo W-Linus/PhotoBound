@@ -43,6 +43,13 @@ object ExifReader {
             val iso = readIso(exif)
             val focal = positive(exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0))
             val focal35 = readFocalLength35mm(exif, focal, bounds.first, bounds.second)
+            val bias = readDoubleTag(exif, ExifInterface.TAG_EXPOSURE_BIAS_VALUE)
+            val metering = readIntTag(exif, ExifInterface.TAG_METERING_MODE)
+            val whiteBalance = readIntTag(exif, ExifInterface.TAG_WHITE_BALANCE)
+            val flash = readIntTag(exif, ExifInterface.TAG_FLASH)
+            val exposureProgram = readIntTag(exif, ExifInterface.TAG_EXPOSURE_PROGRAM)
+            val colorSpace = readIntTag(exif, ExifInterface.TAG_COLOR_SPACE)
+            val altitude = readAltitude(exif)
 
             val rawDate = clean(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
                 .ifEmpty { clean(exif.getAttribute(ExifInterface.TAG_DATETIME)) }
@@ -74,6 +81,13 @@ object ExifReader {
                 iso = iso,
                 focalLength = focal,
                 focalLength35mm = focal35,
+                exposureBias = bias,
+                meteringMode = metering,
+                whiteBalance = whiteBalance,
+                flash = flash,
+                exposureProgram = exposureProgram,
+                colorSpace = colorSpace,
+                gpsAltitude = altitude,
                 datetime = dateText,
                 artist = clean(exif.getAttribute(ExifInterface.TAG_ARTIST)),
                 copyright = clean(exif.getAttribute(ExifInterface.TAG_COPYRIGHT)),
@@ -263,6 +277,97 @@ object ExifReader {
         val equivalent = physical * 43.266615 / diagonal
         if (!equivalent.isFinite() || equivalent <= 0.0) return null
         return Math.round(equivalent).toInt()
+    }
+
+    /** Human-readable rows for the "查看 EXIF" dialog. */
+    fun details(context: Context, uri: Uri, meta: PhotoMeta): List<Pair<String, String>> {
+        val exif = openExif(context, uri)
+        val rows = mutableListOf<Pair<String, String>>()
+        fun add(label: String, value: String) {
+            rows.add(label to value.ifBlank { "未提供" })
+        }
+        add("相机", listOf(meta.make, meta.model).filter { it.isNotEmpty() }.joinToString(" "))
+        add("镜头", meta.lensDisplay)
+        add("焦距", MetaFormat.formatFocal(meta, "both"))
+        add("光圈", meta.fNumber?.takeIf { it != 0.0 }
+            ?.let { "f/${MetaFormat.g(it)}" } ?: "")
+        add("快门", meta.exposureTime?.takeIf { it != 0.0 }?.let { seconds ->
+            if (seconds >= 1) "${MetaFormat.g(seconds)}s"
+            else "1/${Math.round(1 / seconds)}s"
+        } ?: "")
+        add("ISO", meta.iso?.takeIf { it != 0 }?.toString() ?: "")
+        add("曝光补偿", MetaFormat.exposureBiasText(meta.exposureBias))
+        add("曝光程序", MetaFormat.exposureProgramText(meta.exposureProgram))
+        add("测光模式", MetaFormat.meteringText(meta.meteringMode, meta.brandKey))
+        add("白平衡", MetaFormat.whiteBalanceText(meta.whiteBalance))
+        add("闪光灯", MetaFormat.flashText(meta.flash))
+        add("色彩空间", MetaFormat.colorSpaceText(meta.colorSpace))
+        add("拍摄时间", meta.datetime)
+        add("GPS 坐标", meta.coordsText())
+        add("海拔", MetaFormat.altitudeText(meta.gpsAltitude))
+        val orientation = try {
+            exif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+            ) ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        add("方向", orientationText(orientation))
+        add("软件", clean(exif?.getAttribute(ExifInterface.TAG_SOFTWARE)))
+        add("Artist（作者）", meta.artist)
+        add("Copyright（版权）", meta.copyright)
+        add("像素尺寸", if (meta.width > 0 && meta.height > 0)
+            "${meta.width} × ${meta.height}" else "")
+        val counts = try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                MakerNotes.shutterCounts(
+                    JpegExif.extractFromStream(stream), meta.make, meta.model
+                )
+            }
+        } catch (_: Exception) {
+            null
+        } ?: MakerNotes.ShutterCounts()
+        when {
+            !counts.hasMakerNotes -> rows.add("快门次数" to "未检测到 MakerNotes")
+            counts.total == null && counts.mechanical == null ->
+                rows.add("快门次数" to "该机型不支持或未提供")
+            else -> {
+                counts.total?.let { rows.add(counts.totalLabel to it.toString()) }
+                counts.mechanical?.let { rows.add("机械快门数" to it.toString()) }
+            }
+        }
+        return rows
+    }
+
+    fun orientationText(value: Int): String = when (value) {
+        2 -> "水平镜像"
+        3 -> "旋转 180°"
+        4 -> "垂直镜像"
+        5 -> "水平镜像后顺时针 90°"
+        6 -> "顺时针 90°"
+        7 -> "水平镜像后逆时针 90°"
+        8 -> "逆时针 90°"
+        else -> "正常"
+    }
+
+    private fun readIntTag(exif: ExifInterface, tag: String): Int? = try {
+        val value = exif.getAttributeInt(tag, -1)
+        if (value >= 0) value else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readDoubleTag(exif: ExifInterface, tag: String): Double? = try {
+        val value = exif.getAttributeDouble(tag, Double.NaN)
+        if (value.isFinite()) value else null
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readAltitude(exif: ExifInterface): Double? {
+        val raw = readDoubleTag(exif, ExifInterface.TAG_GPS_ALTITUDE) ?: return null
+        val ref = readIntTag(exif, ExifInterface.TAG_GPS_ALTITUDE_REF) ?: 0
+        return if (ref == 1) -raw else raw
     }
 
     private fun positive(value: Double): Double? =

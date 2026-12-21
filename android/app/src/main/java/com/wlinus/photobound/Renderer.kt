@@ -238,6 +238,28 @@ class Renderer(private val assets: AssetManager) {
         return scale.coerceAtLeast(0.05f)
     }
 
+    private fun scaleLines(lines: List<TextLine>, scale: Float) {
+        if (scale >= 0.999f) return
+        for (line in lines) {
+            line.font.textSize *= scale
+            line.cjk.textSize *= scale
+        }
+    }
+
+    /**
+     * Uses one shared scale for every block in an info bar so the left and
+     * right columns never jump to different font sizes.
+     */
+    private fun fitAndScale(blocks: List<Pair<List<TextLine>, Float>>): Float {
+        var scale = 1f
+        for ((lines, maxWidth) in blocks) {
+            val visible = lines.filter { it.text.isNotEmpty() }
+            if (visible.isNotEmpty()) scale = min(scale, fitScale(visible, maxWidth))
+        }
+        for ((lines, _) in blocks) scaleLines(lines, scale)
+        return scale
+    }
+
     private fun drawLines(
         canvas: Canvas,
         lines: List<TextLine>,
@@ -303,9 +325,19 @@ class Renderer(private val assets: AssetManager) {
             "exposure" to if (enabled["exposure"] == true) MetaFormat.formatExposure(meta, cfg.focalMode) else "",
             "datetime" to if (enabled["datetime"] == true) meta.datetime else "",
             "location" to location,
-            "copyright" to if (enabled["copyright"] == true) MetaFormat.copyrightText(meta, cfg) else ""
+            "copyright" to if (enabled["copyright"] == true) MetaFormat.copyrightText(meta, cfg) else "",
+            "extra" to extraText(meta, cfg)
         )
     }
+
+    private fun extraText(meta: PhotoMeta, cfg: AppConfig): String =
+        MetaFormat.EXTRA_KEYS.mapNotNull { key ->
+            if (cfg.fields[key] == true) {
+                MetaFormat.extraValue(key, meta).takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        }.joinToString("  ·  ")
 
     private fun compactLines(
         cfg: AppConfig,
@@ -319,6 +351,10 @@ class Renderer(private val assets: AssetManager) {
         val exposure = fields["exposure"] ?: ""
         if (exposure.isNotEmpty()) {
             lines.add(line(cfg, exposure, primarySize, true, palette.primary))
+        }
+        val extra = fields["extra"].orEmpty()
+        if (extra.isNotEmpty()) {
+            lines.add(line(cfg, extra, smallSize, false, palette.tertiary))
         }
         val secondary = listOfNotNull(
             fields["lens"].takeIf { !it.isNullOrEmpty() },
@@ -485,26 +521,18 @@ class Renderer(private val assets: AssetManager) {
         if (fields["exposure"].orEmpty().isNotEmpty()) {
             right.add(line(cfg, fields["exposure"]!!, primarySize, true, palette.primary))
         }
+        if (fields["extra"].orEmpty().isNotEmpty()) {
+            right.add(line(cfg, fields["extra"]!!, smallSize, false, palette.tertiary))
+        }
         if (fields["datetime"].orEmpty().isNotEmpty()) {
             right.add(line(cfg, fields["datetime"]!!, secondarySize, false, palette.secondary))
         }
 
         val gap = w * 0.0055f
-        val blockHeight = max(blockHeight(left, gap), blockHeight(right, gap))
+        val rawBlock = max(blockHeight(left, gap), blockHeight(right, gap))
         val padTop = (w * (if (dark) 0.020 else 0.010)).roundToInt()
         val padBottom = (w * (if (dark) 0.026 else 0.028)).roundToInt()
-        val barHeight = max(padTop + blockHeight + padBottom, (w * 0.045).roundToInt())
-
-        val canvasBitmap = Bitmap.createBitmap(
-            w + 2 * margin, margin + h + barHeight, Bitmap.Config.ARGB_8888
-        )
-        val canvas = Canvas(canvasBitmap)
-        canvas.drawColor(palette.bg)
-        if (dark) {
-            pasteRounded(canvas, photo, margin, margin, max(2, (w * 0.006).roundToInt()))
-        } else {
-            canvas.drawBitmap(photo, margin.toFloat(), margin.toFloat(), filterPaint)
-        }
+        var barHeight = max(padTop + rawBlock + padBottom, (w * 0.045).roundToInt())
 
         val rightEdge = margin + w - (w * 0.008).roundToInt()
         val rightWidth = (w * 0.255).roundToInt()
@@ -531,9 +559,35 @@ class Renderer(private val assets: AssetManager) {
             rightEdge - margin
         }
         leftMax = max((w * 0.2).toInt(), leftMax)
+        fitAndScale(
+            listOf(
+                left to leftMax.toFloat(),
+                right to (rightEdge - rightX).toFloat()
+            )
+        )
+        val leftBlockHeight = blockHeight(left, gap)
+        val rightBlockHeight = blockHeight(right, gap)
+        val blockHeight = max(leftBlockHeight, rightBlockHeight)
+        barHeight = max(
+            padTop + max(blockHeight, logoHeight) + padBottom,
+            (w * 0.045).roundToInt()
+        )
+
+        val canvasBitmap = Bitmap.createBitmap(
+            w + 2 * margin, margin + h + barHeight, Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(canvasBitmap)
+        canvas.drawColor(palette.bg)
+        if (dark) {
+            pasteRounded(canvas, photo, margin, margin, max(2, (w * 0.006).roundToInt()))
+        } else {
+            canvas.drawBitmap(photo, margin.toFloat(), margin.toFloat(), filterPaint)
+        }
 
         val barTop = margin + h
-        val textTop = barTop + padTop
+        val contentHeight = max(blockHeight, logoHeight)
+        val contentTop = barTop + (barHeight - contentHeight) / 2
+        val textTop = contentTop + (contentHeight - blockHeight) / 2
         if (dark) {
             val accentHeight = max(1, (w * 0.0016).roundToInt())
             val accent = Paint().apply { color = palette.primary }
@@ -546,21 +600,23 @@ class Renderer(private val assets: AssetManager) {
             )
         }
 
-        val leftHeight = drawLines(canvas, left, textTop, gap, x = margin, maxWidth = leftMax.toFloat())
-        val rightHeight = drawLines(
-            canvas, right, textTop, gap, x = rightX, maxWidth = (rightEdge - rightX).toFloat()
+        drawLines(
+            canvas, left, textTop, gap, x = margin,
+            maxWidth = leftMax.toFloat()
+        )
+        drawLines(
+            canvas, right, textTop, gap, x = rightX,
+            maxWidth = (rightEdge - rightX).toFloat()
         )
 
         if (logo != null) {
-            val contentHeight = max(max(leftHeight, rightHeight), logoHeight)
-            val logoY = textTop + (contentHeight - logoHeight) / 2
+            val logoY = contentTop + (contentHeight - logoHeight) / 2
             pasteLogo(canvas, logo, logoX, logoY)
         }
 
         if (logo != null && right.isNotEmpty()) {
-            val lineTop = textTop + (w * 0.003).roundToInt()
-            val lineBottom = textTop + max(max(leftHeight, rightHeight), logoHeight) -
-                (w * 0.003).roundToInt()
+            val lineTop = contentTop + (w * 0.003).roundToInt()
+            val lineBottom = contentTop + contentHeight - (w * 0.003).roundToInt()
             val hairlineWidth = max(1, (w * 0.0009).roundToInt())
             val divider = Paint().apply { color = palette.hairline }
             canvas.drawRect(
@@ -606,6 +662,17 @@ class Renderer(private val assets: AssetManager) {
         val gap = w * 0.0055f
         val textX = margin + (if (logo != null) logoWidth + (w * 0.018).roundToInt() else 0)
         val rightEdge = margin + w - (w * 0.008).roundToInt()
+        val leftWidth = if (topRight.isNotEmpty()) {
+            rightEdge - textX - (w * 0.26).roundToInt()
+        } else {
+            rightEdge - textX
+        }
+        fitAndScale(
+            listOf(
+                topLeft to max((w * 0.2).toInt(), leftWidth).toFloat(),
+                topRight to w * 0.30f
+            )
+        )
         val topBlockHeight = max(
             max(blockHeight(topLeft, gap), blockHeight(topRight, gap)),
             logoHeight
@@ -620,9 +687,20 @@ class Renderer(private val assets: AssetManager) {
         if (fields["exposure"].orEmpty().isNotEmpty()) {
             bottomRight.add(line(cfg, fields["exposure"]!!, primarySize, true, palette.primary))
         }
-        val bottomBlockHeight = max(
-            blockHeight(bottomLeft, gap), blockHeight(bottomRight, gap)
+        val bottomExtra = fields["extra"].orEmpty().takeIf { it.isNotEmpty() }?.let {
+            line(cfg, it, smallSize, false, palette.tertiary)
+        }
+        val bottomBlocks = mutableListOf<Pair<List<TextLine>, Float>>(
+            bottomLeft to w * 0.56f,
+            bottomRight to w * 0.38f
         )
+        if (bottomExtra != null) bottomBlocks.add(listOf(bottomExtra) to w * 0.62f)
+        fitAndScale(bottomBlocks)
+        val bottomLeftHeight = blockHeight(bottomLeft, gap)
+        val exposureHeight = blockHeight(bottomRight, gap)
+        val extraHeight = bottomExtra?.let { lineHeight(it) } ?: 0
+        val rightHeight = exposureHeight + if (bottomExtra != null) gap.roundToInt() + extraHeight else 0
+        val bottomBlockHeight = max(bottomLeftHeight, rightHeight)
         val bottomHeight = max(
             (w * 0.062).roundToInt(),
             (w * 0.020).roundToInt() * 2 + bottomBlockHeight
@@ -647,11 +725,6 @@ class Renderer(private val assets: AssetManager) {
         )
 
         val leftBlockHeight = blockHeight(topLeft, gap)
-        val leftWidth = if (topRight.isNotEmpty()) {
-            rightEdge - textX - (w * 0.26).roundToInt()
-        } else {
-            rightEdge - textX
-        }
         drawLines(
             canvas, topLeft, (topHeight - leftBlockHeight) / 2, gap,
             x = textX, maxWidth = max((w * 0.2).toInt(), leftWidth).toFloat()
@@ -667,14 +740,21 @@ class Renderer(private val assets: AssetManager) {
         }
 
         val bottomTop = topHeight + h
+        val bottomContentTop = bottomTop + (bottomHeight - bottomBlockHeight) / 2
         drawLines(
-            canvas, bottomLeft, bottomTop + (bottomHeight - bottomBlockHeight) / 2, gap,
+            canvas, bottomLeft, bottomContentTop, gap,
             x = margin, maxWidth = w * 0.56f
         )
         if (bottomRight.isNotEmpty()) {
             drawLines(
-                canvas, bottomRight, bottomTop + (bottomHeight - bottomBlockHeight) / 2, gap,
+                canvas, bottomRight, bottomContentTop, gap,
                 align = "right", rightEdge = rightEdge, maxWidth = w * 0.38f
+            )
+        }
+        if (bottomExtra != null) {
+            drawLines(
+                canvas, listOf(bottomExtra), bottomContentTop + exposureHeight + gap.roundToInt(), 0f,
+                align = "right", rightEdge = rightEdge, maxWidth = w * 0.62f
             )
         }
         logo?.recycle()
@@ -698,6 +778,7 @@ class Renderer(private val assets: AssetManager) {
         val logoHeight = logo?.height ?: 0
 
         val lines = compactLines(cfg, fields, primarySize, secondarySize, smallSize, palette)
+        fitAndScale(listOf(lines to w * 0.60f))
         val block = blockHeight(lines, gap)
         val padTop = (w * 0.010).roundToInt()
         val padBottom = (w * 0.013).roundToInt()
@@ -717,14 +798,15 @@ class Renderer(private val assets: AssetManager) {
             Paint().apply { color = palette.hairline }
         )
 
-        val textTop = margin + h + padTop +
-            max(0, (stripHeight - padTop - padBottom - block) / 2)
+        val contentHeight = max(block, logoHeight)
+        val contentTop = margin + h + (stripHeight - contentHeight) / 2
+        val textTop = contentTop + (contentHeight - block) / 2
         drawLines(
             canvas, lines, textTop, gap,
             align = "center", x = margin + w / 2, maxWidth = w * 0.60f
         )
         if (logo != null) {
-            pasteLogo(canvas, logo, margin, margin + h + (stripHeight - logoHeight) / 2)
+            pasteLogo(canvas, logo, margin, contentTop + (contentHeight - logoHeight) / 2)
         }
         logo?.recycle()
         return canvasBitmap
@@ -740,19 +822,44 @@ class Renderer(private val assets: AssetManager) {
         )
         val fields = fields(meta, cfg)
 
-        val primarySize = w * 0.0130f
-        val secondarySize = w * 0.0110f
-        val smallSize = w * 0.0098f
-        val gap = w * 0.0040f
+        val primarySize = w * 0.0125f
+        val secondarySize = w * 0.0102f
+        val smallSize = w * 0.0092f
+        val gap = w * 0.0025f
 
-        val logo = prepareLogo(meta, cfg, palette, w * 0.14f, w * 0.034f, true)
+        val logo = prepareLogo(meta, cfg, palette, w * 0.12f, w * 0.030f, true)
         val logoHeight = logo?.height ?: 0
 
-        val lines = compactLines(cfg, fields, primarySize, secondarySize, smallSize, palette)
+        // Blur template uses a compact footer: exposure, optional extra info,
+        // then one merged detail line instead of separate secondary rows.
+        val lines = mutableListOf<TextLine>()
+        if (fields["exposure"].orEmpty().isNotEmpty()) {
+            lines.add(line(cfg, fields["exposure"]!!, primarySize, true, palette.primary))
+        }
+        if (fields["extra"].orEmpty().isNotEmpty()) {
+            lines.add(line(cfg, fields["extra"]!!, smallSize, false, palette.tertiary))
+        }
+        val detail = listOfNotNull(
+            fields["lens"].takeIf { !it.isNullOrEmpty() },
+            fields["camera"].takeIf { !it.isNullOrEmpty() },
+            fields["datetime"].takeIf { !it.isNullOrEmpty() }
+        ).joinToString("  ·  ")
+        if (detail.isNotEmpty()) {
+            lines.add(line(cfg, detail, secondarySize, false, palette.secondary))
+        }
+        val footerNote = listOfNotNull(
+            fields["location"].takeIf { !it.isNullOrEmpty() },
+            fields["copyright"].takeIf { !it.isNullOrEmpty() }
+        ).joinToString("  ·  ")
+        if (footerNote.isNotEmpty()) {
+            lines.add(line(cfg, footerNote, smallSize, false, palette.tertiary))
+        }
+
+        fitAndScale(listOf(lines to w * 0.66f))
         val block = blockHeight(lines, gap)
-        val padTop = (w * 0.012).roundToInt()
-        val padBottom = (w * 0.016).roundToInt()
-        val footerHeight = max((w * 0.075).roundToInt(), padTop + max(block, logoHeight) + padBottom)
+        val padTop = (w * 0.008).roundToInt()
+        val padBottom = (w * 0.010).roundToInt()
+        val footerHeight = max((w * 0.055).roundToInt(), padTop + max(block, logoHeight) + padBottom)
 
         val canvasWidth = w + 2 * margin
         val canvasHeight = margin + h + footerHeight
@@ -762,16 +869,15 @@ class Renderer(private val assets: AssetManager) {
         val canvas = Canvas(canvasBitmap)
         canvas.drawBitmap(photo, margin.toFloat(), margin.toFloat(), filterPaint)
 
-        var textTop = margin + h + padTop
-        if (block < footerHeight - padTop - padBottom) {
-            textTop += (footerHeight - padTop - padBottom - block) / 2
-        }
+        val contentHeight = max(block, logoHeight)
+        val contentTop = margin + h + (footerHeight - contentHeight) / 2
+        val textTop = contentTop + (contentHeight - block) / 2
         drawLines(
             canvas, lines, textTop, gap,
-            align = "center", x = canvasWidth / 2, maxWidth = w * 0.60f
+            align = "center", x = canvasWidth / 2, maxWidth = w * 0.66f
         )
         if (logo != null) {
-            pasteLogo(canvas, logo, margin, margin + h + (footerHeight - logoHeight) / 2)
+            pasteLogo(canvas, logo, margin, contentTop + (contentHeight - logoHeight) / 2)
         }
         logo?.recycle()
         return canvasBitmap
@@ -809,6 +915,9 @@ class Renderer(private val assets: AssetManager) {
         if (fields["exposure"].orEmpty().isNotEmpty()) {
             right.add(line(cfg, fields["exposure"]!!, primarySize * 0.66f, true, palette.primary))
         }
+        if (fields["extra"].orEmpty().isNotEmpty()) {
+            right.add(line(cfg, fields["extra"]!!, smallSize, false, palette.tertiary))
+        }
         if (fields["datetime"].orEmpty().isNotEmpty()) {
             right.add(line(cfg, fields["datetime"]!!, secondarySize, false, palette.secondary))
         }
@@ -816,6 +925,12 @@ class Renderer(private val assets: AssetManager) {
             right.add(line(cfg, fields["location"]!!, smallSize, false, palette.tertiary))
         }
 
+        fitAndScale(
+            listOf(
+                left to w * 0.55f,
+                right to w * 0.34f
+            )
+        )
         val block = max(blockHeight(left, gap), blockHeight(right, gap))
         val ruleY = top + h + (w * 0.026).roundToInt()
         val textTop = ruleY + (w * 0.030).roundToInt()

@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     private lateinit var addButton: Button
     private lateinit var removeButton: Button
     private lateinit var clearButton: Button
+    private lateinit var exifButton: Button
     private lateinit var prevButton: Button
     private lateinit var nextButton: Button
     private lateinit var templateSpinner: Spinner
@@ -211,6 +212,27 @@ class MainActivity : Activity() {
                     UiKit.dp(this@MainActivity, 12), UiKit.dp(this@MainActivity, 4))
             }
         }
+        val toolRow = UiKit.row(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(UiKit.dp(this@MainActivity, 8), 0,
+                UiKit.dp(this@MainActivity, 8), 0)
+        }
+        toolRow.addView(UiKit.text(this, "预览", 13f, UiKit.TEXT_SECONDARY, true))
+        toolRow.addView(UiKit.weightSpacer(this))
+        exifButton = UiKit.button(this, "ⓘ  查看 EXIF", true).apply {
+            textSize = 14.5f
+            minHeight = UiKit.dp(this@MainActivity, 44)
+            setPadding(UiKit.dp(this@MainActivity, 18), 0,
+                UiKit.dp(this@MainActivity, 18), 0)
+            isEnabled = false
+            alpha = 0.5f
+            setOnClickListener { showExifDialog() }
+        }
+        toolRow.addView(exifButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, UiKit.dp(this@MainActivity, 44)
+        ))
+        card.addView(toolRow, UiKit.matchParams(this, 6))
+
         previewImage = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this@MainActivity, 200)
@@ -514,30 +536,29 @@ class MainActivity : Activity() {
     private fun buildFieldsCard(): LinearLayout {
         val card = UiKit.section(this, "显示字段")
         val keys = AppConfig.FIELD_KEYS
-        for (rowIndex in 0 until 3) {
-            val row = UiKit.row(this)
-            for (column in 0 until 2) {
-                val index = rowIndex * 2 + column
-                val key = keys[index]
-                val check = CheckBox(this).apply {
-                    text = AppConfig.FIELD_LABELS[key]
-                    textSize = 14f
-                    setTextColor(UiKit.TEXT_PRIMARY)
-                }
-                fieldChecks[key] = check
-                row.addView(check, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                check.setOnCheckedChangeListener { _, checked ->
-                    if (!ready) return@setOnCheckedChangeListener
-                    cfg.fields[key] = checked
-                    updateLocationEnabled()
-                    cfg.save(this)
-                    if (key == "location" && checked) {
-                        currentItem()?.let { maybeGeocode(it) }
-                    }
-                    refreshPreview()
-                }
+        var row = UiKit.row(this)
+        for ((index, key) in keys.withIndex()) {
+            if (index % 2 == 0) row = UiKit.row(this)
+            val check = CheckBox(this).apply {
+                text = AppConfig.FIELD_LABELS[key]
+                textSize = 14f
+                setTextColor(UiKit.TEXT_PRIMARY)
             }
-            card.addView(row, UiKit.matchParams(this, if (rowIndex == 0) 10 else 4))
+            fieldChecks[key] = check
+            row.addView(check, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            check.setOnCheckedChangeListener { _, checked ->
+                if (!ready) return@setOnCheckedChangeListener
+                cfg.fields[key] = checked
+                updateLocationEnabled()
+                cfg.save(this)
+                if (key == "location" && checked) {
+                    currentItem()?.let { maybeGeocode(it) }
+                }
+                refreshPreview()
+            }
+            if (index % 2 == 1 || index == keys.lastIndex) {
+                card.addView(row, UiKit.matchParams(this, if (index < 2) 10 else 4))
+            }
         }
 
         val locationRow = UiKit.row(this)
@@ -885,6 +906,28 @@ class MainActivity : Activity() {
             // Fall back to the URI path.
         }
         return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "photo"
+    }
+
+    private fun showExifDialog() {
+        val item = currentItem() ?: return
+        val dialog = ProgressDialog(this).apply {
+            setMessage("正在读取 EXIF…")
+            setCancelable(true)
+            show()
+        }
+        ioExecutor.execute {
+            val meta = item.meta ?: ExifReader.read(this, item.uri)
+            val rows = ExifReader.details(this, item.uri, meta)
+            mainHandler.post {
+                if (isFinishing) return@post
+                dialog.dismiss()
+                AlertDialog.Builder(this)
+                    .setTitle("EXIF · ${item.displayName}")
+                    .setMessage(rows.joinToString("\n") { "${it.first}：${it.second}" })
+                    .setPositiveButton("关闭", null)
+                    .show()
+            }
+        }
     }
 
     private fun loadMeta(item: PhotoItem) {
@@ -1265,6 +1308,11 @@ class MainActivity : Activity() {
         exportBatchButton.isEnabled = canBatch
         exportCurrentButton.alpha = if (canCurrent) 1f else 0.5f
         exportBatchButton.alpha = if (canBatch) 1f else 0.5f
+        if (::exifButton.isInitialized) {
+            val canExif = enabled && currentItem() != null
+            exifButton.isEnabled = canExif
+            exifButton.alpha = if (canExif) 1f else 0.5f
+        }
     }
 
     private fun showExportResult(written: Int, errors: List<String>, lastPath: String) {

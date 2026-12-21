@@ -34,6 +34,7 @@ from PyQt5.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -46,6 +47,7 @@ from ..renderer import Renderer, TEMPLATES, load_photo
 from ..resources import resource_path
 from ..update_checker import GITHUB_REPO
 from ..workers import ExportWorker, GeocodeWorker
+from .exif_dialog import ExifDialog
 from .update_dialog import DownloadWorker, UpdateCheckWorker, UpdateDialog
 
 
@@ -241,13 +243,39 @@ class MainWindow(QMainWindow):
         layout.setSpacing(6)
 
         header = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
         self.file_label = QLabel("未选择照片")
         self.file_label.setStyleSheet("font-weight: 600; font-size: 11pt;")
         self.file_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta_label = QLabel("")
         self.meta_label.setStyleSheet("color: #777; font-size: 9pt;")
-        header.addWidget(self.file_label, 1)
-        header.addWidget(self.meta_label, 0)
+        title_box.addWidget(self.file_label)
+        title_box.addWidget(self.meta_label)
+        header.addLayout(title_box, 1)
+        self.exif_btn = QPushButton("查看 EXIF")
+        self.exif_btn.setIcon(self.style().standardIcon(QStyle.SP_MessageBoxInformation))
+        self.exif_btn.setIconSize(QSize(18, 18))
+        self.exif_btn.setMinimumHeight(38)
+        self.exif_btn.setCursor(Qt.PointingHandCursor)
+        self.exif_btn.setStyleSheet(
+            """
+            QPushButton {
+                background: #2563eb;
+                color: #ffffff;
+                border: none;
+                border-radius: 8px;
+                padding: 8px 18px;
+                font-weight: 600;
+                font-size: 10.5pt;
+            }
+            QPushButton:hover { background: #1d4ed8; }
+            QPushButton:pressed { background: #1e40af; }
+            QPushButton:disabled { background: #c9ced6; color: #f5f6f8; }
+            """
+        )
+        self.exif_btn.setEnabled(False)
+        header.addWidget(self.exif_btn, 0, Qt.AlignVCenter)
         layout.addLayout(header)
 
         self.preview_scroll = QScrollArea()
@@ -422,6 +450,11 @@ class MainWindow(QMainWindow):
             ("datetime", "拍摄时间"),
             ("location", "位置信息"),
             ("copyright", "版权信息"),
+            ("exposure_compensation", "曝光补偿"),
+            ("metering", "测光模式"),
+            ("white_balance", "白平衡"),
+            ("exposure_program", "曝光程序"),
+            ("altitude", "海拔高度"),
         ]
         for index, (key, label) in enumerate(field_defs):
             box = QCheckBox(label)
@@ -570,6 +603,7 @@ class MainWindow(QMainWindow):
         self.clear_btn.clicked.connect(self._clear_photos)
         self.photo_list.currentItemChanged.connect(self._on_selection_changed)
         self.open_export_btn.clicked.connect(self._open_export_dir)
+        self.exif_btn.clicked.connect(self._show_exif)
 
         self.template_combo.currentIndexChanged.connect(self._on_template_changed)
         self.font_combo.currentIndexChanged.connect(self._on_font_changed)
@@ -702,7 +736,7 @@ class MainWindow(QMainWindow):
         self.file_label.setText(Path(path).name)
         self.file_label.setToolTip(path)
         meta = entry.meta
-        bits = [f"{meta.width} × {meta.height}"]
+        bits = [f"{meta.display_width} × {meta.display_height}"]
         if meta.camera_display:
             bits.append(meta.camera_display)
         if meta.datetime:
@@ -710,6 +744,7 @@ class MainWindow(QMainWindow):
         if not meta.make and not meta.model:
             bits.append("未检测到 EXIF")
         self.meta_label.setText("  ·  ".join(bits))
+        self.exif_btn.setEnabled(True)
         self._update_brand_controls()
         self._refresh_preview()
 
@@ -721,7 +756,15 @@ class MainWindow(QMainWindow):
         self.file_label.setText("未选择照片")
         self.meta_label.setText("")
         self.preview_info.setText("实时预览")
+        self.exif_btn.setEnabled(False)
         self._update_brand_controls()
+
+    def _show_exif(self) -> None:
+        if self.current is None:
+            QMessageBox.information(self, "未选择照片", "请先在左侧选择一张照片。")
+            return
+        dialog = ExifDialog(self.current.path, self)
+        dialog.exec_()
 
     # ------------------------------------------------------------------
     # preview

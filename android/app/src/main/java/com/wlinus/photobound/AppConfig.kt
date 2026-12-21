@@ -28,7 +28,7 @@ data class AppConfig(
 
     fun save(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString("template", template)
             .putString("font", font)
             .putFloat("margin_scale", marginScale)
@@ -44,13 +44,10 @@ data class AppConfig(
             .putString("artist", artist)
             .putString("copyright", copyright)
             .putString("amap_key", amapKey)
-            .putBoolean("field_lens", fields["lens"] ?: true)
-            .putBoolean("field_camera", fields["camera"] ?: true)
-            .putBoolean("field_exposure", fields["exposure"] ?: true)
-            .putBoolean("field_datetime", fields["datetime"] ?: true)
-            .putBoolean("field_location", fields["location"] ?: false)
-            .putBoolean("field_copyright", fields["copyright"] ?: false)
-            .apply()
+        for (key in FIELD_KEYS) {
+            editor.putBoolean("field_$key", fields[key] ?: false)
+        }
+        editor.apply()
     }
 
     companion object {
@@ -58,14 +55,23 @@ data class AppConfig(
 
         val FOCAL_MODES = listOf("physical", "both", "equivalent")
 
-        val FIELD_KEYS = listOf("lens", "camera", "exposure", "datetime", "location", "copyright")
+        val FIELD_KEYS = listOf(
+            "lens", "camera", "exposure", "datetime", "location", "copyright"
+        ) + MetaFormat.EXTRA_KEYS
         val FIELD_LABELS = mapOf(
             "lens" to "镜头型号",
             "camera" to "相机型号",
             "exposure" to "曝光参数",
             "datetime" to "拍摄时间",
             "location" to "位置信息",
-            "copyright" to "版权信息"
+            "copyright" to "版权信息",
+            "exposure_bias" to "曝光补偿",
+            "metering" to "测光模式",
+            "white_balance" to "白平衡",
+            "flash" to "闪光灯",
+            "exposure_program" to "曝光程序",
+            "color_space" to "色彩空间",
+            "altitude" to "海拔"
         )
 
         fun defaultFields(): MutableMap<String, Boolean> = linkedMapOf(
@@ -74,7 +80,14 @@ data class AppConfig(
             "exposure" to true,
             "datetime" to true,
             "location" to false,
-            "copyright" to false
+            "copyright" to false,
+            "exposure_bias" to false,
+            "metering" to false,
+            "white_balance" to false,
+            "flash" to false,
+            "exposure_program" to false,
+            "color_space" to false,
+            "altitude" to false
         )
 
         fun load(context: Context): AppConfig {

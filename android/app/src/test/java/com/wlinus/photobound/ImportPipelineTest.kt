@@ -104,6 +104,33 @@ class ImportPipelineTest {
         )
     }
 
+    @Test
+    fun exifButtonOpensDetailsDialog() {
+        val app = RuntimeEnvironment.getApplication()
+        val file = createJpeg(app)
+        val uri = Uri.parse("content://com.wlinus.photobound.testimages/photo/2")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { FileInputStream(file) }
+
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.importUris(listOf(uri))
+        waitUntil("查看 EXIF 按钮未启用") {
+            findButton(activity.window.decorView, "查看 EXIF")?.isEnabled == true
+        }
+        findButton(activity.window.decorView, "查看 EXIF")!!.performClick()
+        waitUntil("EXIF 详情弹窗未出现") {
+            val latest = ShadowAlertDialog.getLatestAlertDialog()
+            latest != null && shadowOf(latest).title?.toString()?.startsWith("EXIF") == true
+        }
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()!!
+        val message = shadowOf(dialog).message?.toString().orEmpty()
+        assertTrue("EXIF 弹窗缺少相机字段：$message", message.contains("相机"))
+        assertTrue("EXIF 弹窗缺少快门次数：$message", message.contains("快门次数"))
+        assertTrue(
+            "无 MakerNotes 时应明确说明：$message",
+            message.contains("未检测到 MakerNotes")
+        )
+    }
+
     private fun createJpeg(app: Application): File {
         val file = File(app.cacheDir, "picker-gallery.jpg")
         val bitmap = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888)
@@ -155,7 +182,7 @@ class ImportPipelineTest {
     }
 
     private fun findButton(root: View, text: String): Button? {
-        if (root is Button && root.text?.toString() == text) return root
+        if (root is Button && root.text?.toString()?.contains(text) == true) return root
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
                 findButton(root.getChildAt(index), text)?.let { return it }
